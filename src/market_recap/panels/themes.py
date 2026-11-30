@@ -436,6 +436,25 @@ def _openrouter(settings: dict, as_of: date) -> dict:
 
 
 RAMP_UNITS = {"token_volume": ("billion tokens", 1e9), "token_spend": ("USD million", 1e6)}
+# Since the 2026-11-24 capture Ramp publishes volume and spend as an index, not
+# tokens or USD: its whole history is rescaled so the largest model-week is 100
+# (Ramp's page now gives only shares and growth). Each capture also revises
+# history as businesses connect providers, so no fixed factor turns it back into
+# dollars, and older USD files are never joined to it.
+RAMP_INDEX_UNIT = "Ramp index, largest model-week = 100"
+RAMP_INDEX_PEAK = 100.0
+
+
+def _ramp_indexed(values: pd.Series) -> bool:
+    """True when a metric's largest value is exactly Ramp's index peak of 100."""
+    peak = pd.to_numeric(values, errors="coerce").max()
+    return bool(pd.notna(peak) and abs(float(peak) - RAMP_INDEX_PEAK) < 1e-6)
+
+
+def _significant(value, digits: int = 6) -> float | None:
+    """Index values span 1e-7 to 100: keep significant digits, not decimals."""
+    out = clean_float(value)
+    return None if out is None else float(f"{out:.{digits}g}")
 RAMP_TOKEN_TYPES = ("all_tokens", "uncached_input", "output")
 
 
@@ -443,7 +462,8 @@ def _ramp_metric(activity: pd.DataFrame, metric: str, weeks: pd.DatetimeIndex, n
                  meta: pd.DataFrame) -> dict:
     """One metric's weekly totals: all makers, the top models, and the total over every reported series."""
     frame = activity.loc[activity["metric_key"].eq(metric)]
-    unit, scale = RAMP_UNITS[metric]
+    indexed = _ramp_indexed(frame["metric_value"])
+    unit, scale = (RAMP_INDEX_UNIT, 1.0) if indexed else RAMP_UNITS[metric]
 
     def weekly(by: str | None) -> pd.DataFrame | pd.Series:
         # A week with no observation stays NaN (None on the page); a reported zero stays 0.
@@ -460,10 +480,13 @@ def _ramp_metric(activity: pd.DataFrame, metric: str, weeks: pd.DatetimeIndex, n
     total = weekly(None)
 
     def values(series: pd.Series) -> list:
+        if indexed:
+            return [_significant(v) for v in series]
         return [clean_float(v / scale, 3) for v in series]
 
     return {
         "unit": unit,
+        "indexed": indexed,
         "total": values(total),
         "makers": [{"key": m, "name": names.get(m, m), "values": values(makers_wide[m])} for m in maker_order],
         "models": [{"key": k, "maker": meta.at[k, "maker"],

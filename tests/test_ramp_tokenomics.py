@@ -196,3 +196,31 @@ def test_published_prices_are_used_as_is_and_never_spliced_onto_cost_over_tokens
     assert all_tokens["anthropic"]["values"] == [1.5] * 9
     assert all_tokens["blend"]["values"] == [0.9] * 9 and all_tokens["blend"]["name"] == "Blend (Ramp)"
     assert out["prices"]["types"]["output"][0]["values"][1] == 4.0
+
+
+def test_an_indexed_capture_is_kept_as_ramp_index_not_divided_into_zero_dollars(monkeypatch):
+    # Ramp's 2026-11-24 capture: the whole history rescaled so the largest model-week is 100.
+    activity = _activity()
+    for metric in ("token_volume", "token_spend"):
+        rows = activity["metric_key"].eq(metric)
+        activity.loc[rows, "metric_value"] *= 100 / activity.loc[rows, "metric_value"].max()
+    last = activity.index[-1]
+    assert activity.at[last, "series_key"] == "gemini-y" and activity.at[last, "period_end"] == WEEKS[-1]
+    activity.at[last, "metric_value"] = 3.1e-7                      # tiny values keep significant digits
+    _patch(monkeypatch, activity)
+    out = TH._ramp_tokenomics(SETTINGS)
+    for block in (out["volume"], out["spend"]):
+        assert block["indexed"] is True and block["unit"] == TH.RAMP_INDEX_UNIT
+    spend = {m["key"]: m["values"] for m in out["spend"]["makers"]}
+    # OpenAI's two aliases (18e6 + 2e6) over the peak model-week (18e6), times 100.
+    assert spend["openai"][-1] == pytest.approx(20 / 18 * 100, rel=1e-5)
+    assert spend["anthropic"][-1] == pytest.approx(6 / 18 * 100, rel=1e-5)
+    assert spend["google"][-1] == pytest.approx(3.1e-7)
+    # Shares survive the rescaling: OpenAI's latest spend share is still 20 / 26.
+    assert spend["openai"][-1] / out["spend"]["total"][-1] == pytest.approx(20 / 26, rel=1e-5)
+
+
+def test_dollar_captures_are_not_flagged_as_an_index(monkeypatch):
+    _patch(monkeypatch, _activity())
+    out = TH._ramp_tokenomics(SETTINGS)
+    assert out["spend"]["indexed"] is False and out["spend"]["unit"] == "USD million"

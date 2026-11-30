@@ -173,8 +173,8 @@ test('pickSeries: PRICE is by maker for one token type, with no total; the break
 
 test('pickSeries: an unknown metric reads as VOLUME by maker, and a bare payload gives empty series, not a throw', () => {
   assert.deepEqual(M.pickSeries(PAYLOAD, { metric: 'nope' }), M.pickSeries(PAYLOAD, { metric: 'VOLUME', breakdown: 'BY MAKER' }));
-  assert.deepEqual(M.pickSeries({}, {}), { dates: [], series: [], total: null, unitLabel: 'billion tokens' });
-  assert.deepEqual(M.pickSeries(undefined), { dates: [], series: [], total: null, unitLabel: 'billion tokens' });
+  assert.deepEqual(M.pickSeries({}, {}), { dates: [], series: [], total: null, unitLabel: 'billion tokens', indexed: false });
+  assert.deepEqual(M.pickSeries(undefined), { dates: [], series: [], total: null, unitLabel: 'billion tokens', indexed: false });
   assert.deepEqual(M.pickSeries(null, { metric: 'PRICE' }), { dates: [], series: [], total: null, unitLabel: 'USD per million tokens' });
   // A maker with no values reads as a gap on every week; a missing total is null.
   const gap = M.pickSeries({ weeks: ['2026-10-04', '2026-10-11'], volume: { makers: [{ key: 'x', name: 'X' }] } }, {});
@@ -418,4 +418,25 @@ test('modeAvailable: the monthly view is offered for VOLUME and SPEND, not for P
   assert.equal(M.modeAvailable('SPEND'), true);
   assert.equal(M.modeAvailable('PRICE'), false);
   assert.deepEqual(M.MODES, ['WEEKLY', 'MONTHLY ARR']);
+});
+
+test('modeAvailable: an indexed metric has no monthly view', () => {
+  assert.equal(M.modeAvailable('SPEND', true), false);
+  assert.equal(M.modeAvailable('VOLUME', true), false);
+  assert.equal(M.modeAvailable('SPEND', false), true);
+});
+
+test('formatIndex: one decimal from 10, two from 1, three below; tiny values read <0.001; a gap is an em dash', () => {
+  assert.equal(M.formatIndex(281.9029), '281.9');
+  assert.equal(M.formatIndex(3.4167), '3.42');
+  assert.equal(M.formatIndex(0.0513), '0.051');
+  assert.equal(M.formatIndex(3.1e-7), '<0.001');
+  assert.equal(M.formatIndex(0), '0');
+  assert.equal(M.formatIndex(null), '—');
+});
+
+test('pickSeries: carries the block\'s indexed flag, false when absent', () => {
+  const payload = { weeks: ['2026-11-15'], spend: { unit: 'Ramp index', indexed: true, total: [1], makers: [] }, volume: { total: [1], makers: [] } };
+  assert.equal(M.pickSeries(payload, { metric: 'SPEND' }).indexed, true);
+  assert.equal(M.pickSeries(payload, { metric: 'VOLUME' }).indexed, false);
 });

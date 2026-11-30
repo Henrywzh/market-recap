@@ -7,7 +7,7 @@ import { el, notice, gap, table, periodSwitch, DASH } from './fmt.js';
 import { render, SERIES_COLORS } from './charts.js';
 import {
   RANGES, MODES, pickSeries, rangeStartIndex, shareSeries, logValues, defaultVisible,
-  latestIndex, latestRows, modeAvailable, monthlyView, formatVolume, formatSpend, formatPrice, formatPriceValue, formatShare,
+  latestIndex, latestRows, modeAvailable, monthlyView, formatVolume, formatSpend, formatPrice, formatPriceValue, formatShare, formatIndex,
 } from './ramp-tokenomics-model.js';
 
 const METRICS = ['VOLUME', 'SPEND', 'PRICE'];
@@ -47,6 +47,12 @@ const MONTHLY_SHARE_TITLE = {
   VOLUME: 'TOKEN VOLUME · SHARE OF REPORTED SAMPLE, BY MONTH',
   SPEND: 'SPEND · SHARE OF REPORTED SAMPLE, BY MONTH',
 };
+// Titles when Ramp publishes the metric as an index rather than tokens or USD.
+const INDEX_TITLE = {
+  VOLUME: 'TOKEN VOLUME · RAMP INDEX, LARGEST MODEL-WEEK = 100',
+  SPEND: 'SPEND · RAMP INDEX, LARGEST MODEL-WEEK = 100',
+};
+const NOTE_INDEX = 'Since late November 2026 Ramp publishes token volume and spend as an index, not tokens or dollars: its whole history is rescaled so the largest single model-week is 100. Shares and growth rates are unchanged by the rescaling; dollar and token levels, and so MONTHLY ARR, are not available. Ramp also revises history when a business connects a provider, so no fixed factor converts the index back to dollars, and earlier dollar captures are not joined to it.';
 // The table header's unit, per metric, when the table shows a month.
 const MONTHLY_UNIT = { VOLUME: 'BILLION TOKENS A DAY', SPEND: 'USD MILLION A YEAR, ANNUALISED' };
 // What MONTHLY ARR means for spend. Tokens are not annualised, so their note says so.
@@ -127,16 +133,24 @@ export function ramptokenomicsCharts(payload) {
   const monthlyNote = el('div', { class: 'field-note' });
   monthlyNote.style.display = 'none';
 
+  const indexNote = el('div', { class: 'field-note', text: NOTE_INDEX });
+  indexNote.style.display = 'none';
+
   const draw = () => {
     const isPrice = state.metric === 'PRICE';
-    // MONTHLY ARR is offered for VOLUME and SPEND; a price has no monthly view.
-    const monthly = modeAvailable(state.metric) && state.mode === MODES[1];
+    const indexed = !isPrice && (state.metric === 'SPEND' ? p.spend : p.volume)?.indexed === true;
+    const available = modeAvailable(state.metric, indexed);
+    // MONTHLY ARR is offered for VOLUME and SPEND in tokens or USD; a price or an index has no monthly view.
+    const monthly = available && state.mode === MODES[1];
+    const levelFmt = indexed ? formatIndex : LEVEL[state.metric];
+    const axisFmt = indexed ? formatIndex : AXIS[state.metric];
+    indexNote.style.display = indexed ? '' : 'none';
     const share = !isPrice && state.display === 'SHARE';
     const log = !share && state.scale === 'LOG';
 
     // Controls that do not apply to this metric are hidden; SCALE is off for SHARE;
     // RANGE is off for MONTHLY ARR, which shows every month.
-    controls.mode.style.display = modeAvailable(state.metric) ? '' : 'none';
+    controls.mode.style.display = available ? '' : 'none';
     controls.breakdown.style.display = isPrice ? 'none' : '';
     controls.display.style.display = isPrice ? 'none' : '';
     controls.token.style.display = isPrice ? '' : 'none';
@@ -186,7 +200,7 @@ export function ramptokenomicsCharts(payload) {
     }
 
     const titles = monthly ? (share ? MONTHLY_SHARE_TITLE : MONTHLY_TITLE) : (share ? SHARE_TITLE : TITLE);
-    title.textContent = titles[state.metric];
+    title.textContent = indexed && !share ? INDEX_TITLE[state.metric] : titles[state.metric];
     const shareText = share ? 'linear · shares of every reported series' : log ? 'log scale' : 'linear';
     hint.textContent = monthly ? `${shareText} · hollow marker = partial month` : shareText;
 
@@ -204,14 +218,14 @@ export function ramptokenomicsCharts(payload) {
         itemHeight: 2,
         selected: selections.get(group),
       },
-      tooltip: { ...option.tooltip, trigger: 'axis', formatter: tooltipOf(series, axis, { kind, share, fmt: share ? formatShare : LEVEL[state.metric] }) },
+      tooltip: { ...option.tooltip, trigger: 'axis', formatter: tooltipOf(series, axis, { kind, share, fmt: share ? formatShare : levelFmt }) },
       xAxis: { ...option.xAxis, data: axis },
       yAxis: {
         ...option.yAxis,
         type: log ? 'log' : 'value',
         scale: true,
         ...(share ? { min: 0 } : {}),
-        axisLabel: { color: pal.dim, fontSize: 9, formatter: share ? formatShare : AXIS[state.metric] },
+        axisLabel: { color: pal.dim, fontSize: 9, formatter: share ? formatShare : axisFmt },
       },
       series: series.map((s) => {
         // The total is the dashed text-coloured line, apart from the series' palette.
@@ -253,13 +267,13 @@ export function ramptokenomicsCharts(payload) {
       const monthShare = new Map(monthly ? view.series.map((s) => [s.key, s.shares[idx]]) : []);
       const rows = latestRows(tableSeries, tableTotal).map((r) => el('tr', {}, [
         el('td', { text: r.name }),
-        el('td', { text: LEVEL[state.metric](r.value) }),
+        el('td', { text: levelFmt(r.value) }),
         ...(isPrice ? [] : [el('td', { class: 'dim', text: formatShare(monthly ? monthShare.get(r.key) ?? null : r.share) })]),
       ]));
       const totalNow = !isPrice && idx >= 0 ? tableTotal?.[idx] : null;
       if (isNum(totalNow)) {
         rows.push(el('tr', { class: 'total-row' }, [
-          el('td', { text: TOTAL_NAME }), el('td', { text: LEVEL[state.metric](totalNow) }), el('td', { class: 'dim', text: formatShare(100) }),
+          el('td', { text: TOTAL_NAME }), el('td', { text: levelFmt(totalNow) }), el('td', { class: 'dim', text: formatShare(100) }),
         ]));
       }
       const headers = isPrice ? ['SERIES', 'VALUE'] : ['SERIES', 'VALUE', 'SHARE OF REPORTED SAMPLE'];
@@ -276,6 +290,7 @@ export function ramptokenomicsCharts(payload) {
     tableCaption,
     tableHost,
     stale,
+    indexNote,
     ...notes,
     monthlyNote,
   ]);

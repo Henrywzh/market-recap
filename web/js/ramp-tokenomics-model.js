@@ -108,7 +108,7 @@ export function pickSeries(payload, { metric = 'VOLUME', breakdown = 'BY MAKER',
   const series = breakdown === 'BY MODEL'
     ? modelSeries(block.models, dates.length, unitLabel)
     : makerSeries(block.makers, dates.length, unitLabel);
-  return { dates, series, total, unitLabel };
+  return { dates, series, total, unitLabel, indexed: block.indexed === true };
 }
 
 // The index of the latest date on which any series has a figure; -1 if none does.
@@ -226,8 +226,20 @@ export const ANNUAL_DAYS = 365;
 export const MODES = ['WEEKLY', 'MONTHLY ARR'];
 
 // Whether the mode control applies: VOLUME and SPEND have a monthly view; PRICE is already a price per token.
-export function modeAvailable(metric) {
-  return metric !== 'PRICE';
+export function modeAvailable(metric, indexed = false) {
+  // An index has no dollars or tokens to annualise or average per day.
+  return metric !== 'PRICE' && !indexed;
+}
+
+// Ramp's index (largest model-week = 100) as a bare number: 281.9, 3.42, 0.051;
+// below 0.001 it reads <0.001 rather than an exponent. A gap is an em dash.
+export function formatIndex(v) {
+  if (!isNumber(v)) return DASH;
+  const a = Math.abs(v);
+  if (a === 0) return '0';
+  if (a < 0.001) return `${v < 0 ? '>-' : '<'}0.001`;
+  const digits = a >= 10 ? 1 : a >= 1 ? 2 : 3;
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 // The calendar days in a 'YYYY-MM' month.
