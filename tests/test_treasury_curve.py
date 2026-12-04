@@ -3,7 +3,10 @@
 from datetime import date
 
 from market_recap import cache
+import pytest
+
 from market_recap.sources import treasury as T
+from market_recap.sources.http import FetchError
 
 XML = b"""<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom"
@@ -34,3 +37,21 @@ def test_each_year_is_fetched_once_and_cached_by_how_final_it_is(monkeypatch, tm
     T._curve.cache_clear()
     T.fetch_par_yield_curve([today - 3])
     assert kinds[f"par-{today - 3}"] == "archive"
+
+
+def test_a_404_for_a_completed_year_falls_back_to_its_stored_copy_but_not_for_this_year(monkeypatch, tmp_path):
+    # Treasury answered 404 for the 2025 file to every build from 2026-12-02.
+    monkeypatch.setattr(cache, "CACHE_DIR", tmp_path)
+    T._curve.cache_clear()
+    monkeypatch.setattr(T, "get_bytes", lambda url, timeout: XML)
+    today = date.today()
+    T.fetch_par_yield_curve()                             # both years stored
+
+    def gone(url, timeout):
+        raise FetchError(f"{url}: not found (404)", not_found=True)
+
+    monkeypatch.setattr(T, "get_bytes", gone)
+    monkeypatch.setattr(cache, "is_fresh", lambda path, kind: False)    # every entry has expired
+    assert T._year_xml(today.year - 1, today) == XML
+    with pytest.raises(FetchError):
+        T._year_xml(today.year, today)                    # the current year has no such licence

@@ -59,8 +59,10 @@ NAMESPACE = "treasury/par"
 
 def _year_xml(year: int, today: date) -> bytes:
     kind = "daily_file" if year >= today.year else ("reference_data" if year == today.year - 1 else "archive")
+    # A past year is complete: a 404 for it is Treasury misbehaving, not the
+    # year going away, so the stored copy stands in (cache.fetch_bytes).
     return cache.fetch_bytes(NAMESPACE, f"par-{year}", lambda: get_bytes(XML_URL.format(year=year), timeout=90.0),
-                             kind=kind, suffix=".xml", compress=True)
+                             kind=kind, suffix=".xml", compress=True, stale_on_missing=year < today.year)
 
 
 def fetch_par_yield_curve(years: list[int] | None = None) -> tuple[pd.DataFrame, str]:

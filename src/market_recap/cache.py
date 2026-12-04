@@ -110,6 +110,7 @@ def fetch_bytes(
     suffix: str = ".bin",
     use_cache: bool = True,
     remember_missing: bool = False,
+    stale_on_missing: bool = False,
     compress: bool = False,
 ) -> bytes:
     """Return cached bytes if they are within their lifetime, else fetch.
@@ -124,6 +125,12 @@ def fetch_bytes(
     each and 121 of them filled 472 MB, which compresses to roughly 30 MB. The
     raw document is still what is stored, so nothing about reproducibility
     changes -- only how much disk a scheduled job quietly consumes.
+
+    ``stale_on_missing`` lets a 404 fall back to the stored copy, as a transient
+    error already does. Only for documents that cannot stop existing, such as a
+    completed year's file: Treasury answered 404 for its 2025 curve to every
+    build from 2026-12-02 while serving it normally elsewhere, and the panel
+    failed although the cached year was complete.
     """
     path = path_for(namespace, name, suffix + (GZIP_SUFFIX if compress else ""))
     if use_cache and is_fresh(path, kind):
@@ -145,7 +152,7 @@ def fetch_bytes(
         # A stale copy beats no copy when the publisher is briefly unreachable,
         # but the caller is told how old it is by the source record's own
         # observation date, which comes out of the file's contents.
-        if path.exists() and not exc.not_found:
+        if path.exists() and (not exc.not_found or stale_on_missing):
             try:
                 return _read(path, compress=compress)
             except (OSError, EOFError):
