@@ -351,21 +351,36 @@ def build_context(*, history_period: str = "3y", use_cache: bool = True) -> Mark
     ctx.index_closes, _, filled = gapfill.fill(ctx.index_closes, None, label="indices", replace=suspect)
     ctx.filled_sessions.update({f"{day} indices": r for day, r in filled.items()})
     if ctx.filled_sessions:
-        filled_count = sum(r["ishares"] + r["nasdaq"] + r["fred"] for r in ctx.filled_sessions.values())
-        unfilled = sum(r["unfilled"] for r in ctx.filled_sessions.values())
-        log.add(SourceRecord(
-            "gap_fill", "Sessions missing or wrong at Yahoo, rebuilt from IVV holdings, Nasdaq and FRED closes",
-            nasdaq.HISTORY_PAGE,
-            min(day.split()[0] for day in ctx.filled_sessions),
-            rows=filled_count, status="partial",
-            error=f"{unfilled} series left empty" if unfilled else None,
-        ))
+        log.add(gap_fill_record(ctx.filled_sessions, ctx.as_of))
     log.add(SourceRecord(
         "yahoo_indices", " / ".join(s.key for s in specs) + " index history", YAHOO_URL,
         to_iso_date(ctx.index_closes.index[-1]) if not ctx.index_closes.empty else None,
         rows=int(ctx.index_closes.shape[1]),
     ))
     return ctx
+
+
+def gap_fill_record(filled_sessions: dict, as_of: str) -> SourceRecord:
+    """The source record for sessions rebuilt from IVV holdings, Nasdaq and FRED.
+
+    The repaired closes are part of this build's prices, so the record is as
+    current as the build (``as_of``); the label names which sessions were
+    repaired. Dating it by the oldest repaired session made a repair of
+    2026-11-26 read as a stale source a week later, and --strict blocked
+    every deploy.
+    """
+    filled_count = sum(r["ishares"] + r["nasdaq"] + r["fred"] for r in filled_sessions.values())
+    unfilled = sum(r["unfilled"] for r in filled_sessions.values())
+    days = sorted({day.split()[0] for day in filled_sessions})
+    span = days[0] if len(days) == 1 else f"{days[0]} to {days[-1]}"
+    return SourceRecord(
+        "gap_fill",
+        f"Sessions missing or wrong at Yahoo ({span}), rebuilt from IVV holdings, Nasdaq and FRED closes",
+        nasdaq.HISTORY_PAGE,
+        as_of,
+        rows=filled_count, status="partial",
+        error=f"{unfilled} series left empty" if unfilled else None,
+    )
 
 
 def _preset_symbols(config: dict) -> set[str]:
