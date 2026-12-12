@@ -220,6 +220,13 @@ def _check_fiscal_forward(report: dict | None) -> list[Finding]:
         return []
     universe, companies = report.get("universe") or 0, report.get("companies") or 0
     if not companies:
+        # Every company answered, each with an empty series: Yahoo stopped
+        # publishing the history (it did in December 2026), which no rerun can
+        # change. The panel shows it as missing; it is named, not a blocker.
+        # Refusals beyond the usual tolerance (Yahoo refusing the client) still warn.
+        none, failed = len(report.get("none") or []), len(report.get("failed") or {})
+        if universe and none + failed >= universe and failed <= VALUATION_TOLERATED_SHARE * universe:
+            return [Finding("notice", "valuation", "Yahoo published no forward P/E history for any company; the series is shown as missing")]
         return [Finding("warning", "valuation", "Yahoo's forward P/E history was not read for any company")]
     out = []
     failed = len(report.get("failed") or {}) + len(report.get("unread") or {})

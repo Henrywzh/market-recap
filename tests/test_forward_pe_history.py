@@ -248,6 +248,17 @@ def test_truncated_answers_and_unread_names_are_warned():
     assert validate._check_fiscal_forward(_report(companies=0))[0].severity == "warning"
 
 
+def test_an_empty_answer_for_every_company_is_a_notice_but_a_refusal_still_warns():
+    """Yahoo stopped publishing the series: every name answers with nothing. No
+    rerun can change that, so it is named rather than blocking the build."""
+    withdrawn = validate._check_fiscal_forward(_report(companies=0, full_monthly=0, none=[str(i) for i in range(100)]))
+    assert [f.severity for f in withdrawn] == ["notice"] and "missing" in withdrawn[0].detail
+    stray = _report(companies=0, full_monthly=0, none=[str(i) for i in range(99)], failed={"X": "HTTP 429"})
+    assert [f.severity for f in validate._check_fiscal_forward(stray)] == ["notice"]
+    refused = _report(companies=0, full_monthly=0, none=[str(i) for i in range(70)], failed={str(i): "HTTP 429" for i in range(30)})
+    assert [f.severity for f in validate._check_fiscal_forward(refused)] == ["warning"]
+
+
 # --- the ticker artifact -----------------------------------------------------------------------------------------
 def _artifact(monkeypatch, tmp_path, fiscal):
     import types
