@@ -142,6 +142,10 @@ def test_plan_facts_dedup_and_capacity():
 def test_hedge_fund_monitor_form_pf():
     cfg = load_config()["risk"]["equity_demand"]
     hfm = build_hedge_fund_monitor(cfg=cfg)
+    # It reads OFR's dataset from the build cache; a checkout or CI run without
+    # a cached copy (tests never fetch live) has nothing to check.
+    if "unavailable" in hfm.get("form_pf", {}):
+        pytest.skip(f"OFR Form PF dataset is not cached: {hfm['form_pf']['unavailable']}")
     fpf = hfm["form_pf"]
     assert fpf["latest_period"] == "2026-06-30"
     assert fpf["cash_equities"]["net_bn"] == 2423.0
