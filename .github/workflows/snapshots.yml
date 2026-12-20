@@ -29,15 +29,19 @@ on:
     # The European names' multiples and consensus (Yahoo's own forward and
     # trailing P/E), the same evening: the only way they get a history.
     - cron: "57 23 * * 1-5"
+    # Index gamma levels for the coming open, from OCC's overnight open
+    # interest: 04:40 / 07:40 New York in winter. The second run records the
+    # day only if the first found OCC's file unchanged from the previous day.
+    - cron: "40 9,12 * * 1-5"
   workflow_dispatch:
     inputs:
       kind:
         description: "What to record"
         type: choice
-        options: [options, expectations, risk, consensus, europe]
+        options: [options, expectations, risk, consensus, europe, gamma]
         default: expectations
       force:
-        description: "options: record even outside the New York window"
+        description: "options: record even outside the New York window; gamma: record again"
         type: boolean
         default: false
 
@@ -70,6 +74,8 @@ jobs:
             echo "kind=consensus" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event.schedule }}" = "57 23 * * 1-5" ]; then
             echo "kind=europe" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "40 9,12 * * 1-5" ]; then
+            echo "kind=gamma" >> "$GITHUB_OUTPUT"
           else
             echo "kind=options" >> "$GITHUB_OUTPUT"
           fi

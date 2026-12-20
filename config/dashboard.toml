@@ -1464,6 +1464,17 @@ scope = "All option roots reported under underlying NDX, across accounts and exc
 publish_allowed = false
 permission_reference = ""
 
+[positioning.gamma]
+# Reads the gamma snapshots; no HTTP requests.
+history_sessions = 120
+order = ["SPX", "NDX"]
+source_url = "https://www.theocc.com/specialpages/batch-processing-changes"
+# OCC open interest is OCC's data. Its terms could not be read (theocc.com
+# serves automated clients a bot check); publishing the derived levels is the
+# owner's decision, recorded here.
+publish_allowed = true
+permission_reference = "Owner decision 2026-12-20: publish levels derived from OCC open interest; OCC terms of use not verified"
+
 [etf_detail]
 # ETF PRICE & PUBLISHED FLOWS: funds listed first in the picker (the first is
 # shown on load). Every fund on the heat map with a price follows.
@@ -2505,6 +2516,36 @@ fed_funds_months = 12
 sofr_quarters = 8
 kalshi_series = ["KXFEDDECISION", "KXFED", "KXCPIYOY", "KXCPICOREYOY", "KXPAYROLLS", "KXU3", "KXGDP"]
 polymarket_tags = ["fed", "fed-rates"]
+
+# Index gamma levels before each open (snapshots/gamma.py, compute/gamma.py):
+# OCC open interest x Black-Scholes gamma, IV from the Cboe VIX term indices.
+# The levels are published: an owner decision, recorded in
+# [positioning.gamma] permission_reference.
+[snapshots.gamma]
+rate_symbol = "^IRX"
+fallback_rate = 0.04
+grid_points = 241
+strike_band = 0.06
+
+[[snapshots.gamma.index]]
+key = "SPX"
+label = "S&P 500 (SPX + SPXW)"
+symbol = "^GSPC"
+occ_symbol = "SPX"
+roots = ["SPX", "SPXW"]
+am_roots = ["SPX"]
+dividend_yield = 0.015
+
+[[snapshots.gamma.index]]
+key = "NDX"
+label = "Nasdaq-100 (NDX + NDXP)"
+symbol = "^NDX"
+occ_symbol = "NDX"
+roots = ["NDX", "NDXP"]
+am_roots = ["NDX"]
+dividend_yield = 0.006
+# VIX term indices rescaled by VXN / VIX.
+vol_scale = "VXN"
 
 # Risk inputs as each publisher served them that evening (snapshots/risk.py):
 # the last ``tail`` observations of each series, so revisions show up as a

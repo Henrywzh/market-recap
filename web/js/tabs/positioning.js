@@ -8,6 +8,7 @@ import { rangeSwitch, sliceRange, initialRange, availableRanges } from '../range
 import { spark } from '../spark.js';
 import { tickerHref } from '../routes.js';
 import { availableSeries, notShownNote, putCallReading } from '../put-call-model.js';
+import { gammaSection } from '../gamma-card.js';
 
 const present = (v) => v !== null && v !== undefined && Number.isFinite(v);
 const signed = (v, digits = 1, suffix = '') => (present(v) ? `${v > 0 ? '+' : ''}${num(v, digits)}${suffix}` : DASH);
@@ -503,6 +504,10 @@ export default function renderPositioning(root, data) {
 
   root.append(el('h2', { class: 'section-title', text: 'INDEX PUT / CALL' }));
   root.append(putCallSection(data.index_put_call));
+  if (data.gamma) {
+    root.append(el('h2', { class: 'section-title', text: 'INDEX GAMMA' }));
+    root.append(gammaSection(data.gamma));
+  }
   root.append(el('h2', { class: 'section-title', text: 'SHORT INTEREST' }));
   root.append(shortSection(si));
   root.append(el('h2', { class: 'section-title', text: 'INSIDER BUYING' }));

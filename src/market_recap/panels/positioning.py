@@ -35,6 +35,7 @@ from ..compute.blackout import calendar_momentum
 from ..sources import finra, sec, yahoo
 from ..util import ERROR_DETAIL_CHARS, SourceRecord, clean_float, company_name, history_payload, to_iso_date
 from .index_put_call import build_component
+from .gamma import build_component as build_gamma
 
 # Same-session artifacts this panel reads (build.optional_panel).
 # The index put/call SPX series also reads RISK's cached Cboe files, but RISK is
@@ -456,5 +457,15 @@ def build(ctx, *, inputs: dict | None = None) -> dict:
         "insiders": insiders,
         "lookbacks": P.LOOKBACKS,
         "index_put_call": build_component(ctx.as_of, settings["index_put_call"], ctx.log) if settings.get("index_put_call") else None,
+        "gamma": _gamma(ctx, settings),
     }
+
+
+def _gamma(ctx, settings: dict) -> dict | None:
+    if not settings.get("gamma"):
+        return None
+    try:
+        return build_gamma(ctx.as_of, settings["gamma"], ctx.log)
+    except Exception as exc:  # noqa: BLE001 - the rest of the page stands
+        return {"unavailable": str(exc)[:ERROR_DETAIL_CHARS]}
 

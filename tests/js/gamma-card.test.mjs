@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bucketCells, gex, level, regimeText } from '../../web/js/gamma-card.js';
+
+test('gamma table cells show levels, signed $bn and a dash for a missing level', () => {
+  assert.deepEqual(bucketCells({ name: '2-7DTE', flip: 7219.2, call_wall: 7350, put_wall: null, net_gex_bn: 6.237, call_oi: 1000, put_oi: 2500 }),
+    ['2–7DTE', '7,219', '7,350', '—', '+6.24', '3,500']);
+  assert.equal(gex(-5.361), '-5.36');
+  assert.equal(level(undefined), '—');
+});
+
+test('regime text places the close against the flip, or says there is none', () => {
+  assert.equal(regimeText(7301.33, { flip: 7278.9 }), 'close 7,301 is 0.31% above the flip 7,279');
+  assert.equal(regimeText(7000, { flip: 7100 }), 'close 7,000 is 1.41% below the flip 7,100');
+  assert.match(regimeText(7000, { flip: null }), /no negative-to-positive crossing/);
+});

@@ -170,3 +170,27 @@ def consensus_table(since: date, until: date) -> pd.DataFrame:
                 frames.append(frame.reindex(columns=list(CONSENSUS_COLUMNS)))
         day += timedelta(days=1)
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=list(CONSENSUS_COLUMNS))
+
+
+def gamma_records(until: date, *, sessions: int) -> list[dict]:
+    """The gamma snapshots whose prior session is on or before ``until``, oldest first.
+
+    A record is taken before its evaluation session opens, from the prior
+    session's closes; one dated after ``until`` read anything later than the
+    build's data and is left out.
+    """
+    import json
+
+    base = root() / "gamma"
+    out = []
+    for path in sorted(base.glob("*/*.json"), reverse=True):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if record.get("prior_session", "9999") > until.isoformat():
+            continue
+        out.append(record)
+        if len(out) >= sessions:
+            break
+    return out[::-1]

@@ -239,6 +239,17 @@ while disabled it appears only as one dim line in the method fold. The page
 computes the latest value, median and percentile for the selected range.
 The source contract and missing-session rules are in `docs/index_put_call.md`.
 
+INDEX GAMMA, below it, shows SPX and NDX gamma levels (flip, call and put
+walls, net GEX by days to expiry) for the coming open. The snapshot job's
+`gamma` kind computes them each weekday before the open, from OCC's open
+interest, and records them on the `snapshots` branch: `compute/gamma.py` and
+`snapshots/gamma.py`. The levels are a model on one assumption (dealers long
+calls, short puts) with a skew-free implied volatility read off the VIX term
+indices. Beyond a week, skew can reverse the sign of net GEX, so those buckets
+are marked as skew-blind. Publishing levels derived from OCC open interest is
+the owner's decision, recorded in `[positioning.gamma]`; OCC's terms of use
+were not verified.
+
 The panels, as each is built:
 
 | Tab | Contents |
@@ -299,7 +310,7 @@ Every one of these is free and requires no account.
 | **SEC EDGAR** earnings releases (8-K Item 2.02, Exhibit 99.1) | THEMES: NVIDIA Data Center revenue and outlook; capex guidance quoted from the releases | Segment revenue is not in XBRL company facts; matched text is quoted as written. Older submissions pages are read when a heavy filer's recent block (one year for the big banks) holds fewer than eight earnings releases; TSMC and ASML results come from their 6-K filings |
 | **EIA** weekly history pages (`eia.gov/dnav/pet/hist`, `/dnav/ng/hist`) | THEMES: weekly crude, gasoline, distillate and gas inventories, refinery utilization, crude production | Keyless HTML tables, petroleum back to 1982, gas storage to 2010; current vintage. The 5-year average is the same week of the five years before |
 | **Yahoo** front-month futures (CL, BZ, NG, RB, HO) | THEMES: oil, gas and the 3-2-1 crack | Cached apart from the members' prices |
-| **Yahoo** fundamentals-timeseries (`/ws/fundamentals-timeseries/v1/finance/timeseries/<symbol>`, types `monthly`, `quarterly`, `annualForwardPeRatio`) | VALUATION: each company's own forward P/E at every month end back about fifteen months, and at its last four fiscal year ends | Unofficial and undocumented, like the other Yahoo feeds. One series per request (several together come back truncated). Point in time, but on a fiscal-year EPS, not the next twelve months: see "Yahoo's forward P/E history". Since 2026-12-11 every type answers with an empty series for every company; the build names that as a notice and the chart shows the history as missing |
+| **Yahoo** fundamentals-timeseries (`/ws/fundamentals-timeseries/v1/finance/timeseries/<symbol>`, types `monthly`, `quarterly`, `annualForwardPeRatio`) | VALUATION: each company's own forward P/E at every month end back about fifteen months, and at its last four fiscal year ends | Unofficial and undocumented, like the other Yahoo feeds. One series per request (several together come back truncated). Point in time, but on a fiscal-year EPS, not the next twelve months: see "Yahoo's forward P/E history". Yahoo stopped publishing these series between 2026-12-01 and 2026-12-04; every type now answers empty, which the build reports as a notice. The last published values (to 2026-10-31) are frozen with provenance on the `snapshots` branch under `archive/yahoo-forward-pe/` |
 | **Yahoo** market cap (quoteSummary `price`) | VALUATION: the market cap of a company whose filings count shares only class by class (Berkshire, Hershey, Ares), so P/E, EV and yields exist for it | Labelled on the row's share basis; such a row stays out of the index and sector P/E aggregates, as its per-share EPS may be in another class's shares |
 | **FRED** BLS semiconductor prices (PCU334413334413, PCU3344133344131, IZ3344, IR21320) | THEMES: US producer and import price indexes for semiconductors | Public domain, keyless CSV, current vintage. BLS indexes of its own product basket, not DRAM or NAND spot quotes. Ids live in config/dashboard.toml |
 | **FRED** housing series (MORTGAGE30US, HOUST, HOUST1F, PERMIT, HSN1F, MSACSR, CSUSHPINSA), GASREGW, DGS10 | THEMES: housing data, the pump price, rate sensitivity | Current vintage, keyless CSV |
