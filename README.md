@@ -310,7 +310,7 @@ Every one of these is free and requires no account.
 | **SEC EDGAR** earnings releases (8-K Item 2.02, Exhibit 99.1) | THEMES: NVIDIA Data Center revenue and outlook; capex guidance quoted from the releases | Segment revenue is not in XBRL company facts; matched text is quoted as written. Older submissions pages are read when a heavy filer's recent block (one year for the big banks) holds fewer than eight earnings releases; TSMC and ASML results come from their 6-K filings |
 | **EIA** weekly history pages (`eia.gov/dnav/pet/hist`, `/dnav/ng/hist`) | THEMES: weekly crude, gasoline, distillate and gas inventories, refinery utilization, crude production | Keyless HTML tables, petroleum back to 1982, gas storage to 2010; current vintage. The 5-year average is the same week of the five years before |
 | **Yahoo** front-month futures (CL, BZ, NG, RB, HO) | THEMES: oil, gas and the 3-2-1 crack | Cached apart from the members' prices |
-| **Yahoo** fundamentals-timeseries (`/ws/fundamentals-timeseries/v1/finance/timeseries/<symbol>`, types `monthly`, `quarterly`, `annualForwardPeRatio`) | VALUATION: each company's own forward P/E at every month end back about fifteen months, and at its last four fiscal year ends | Unofficial and undocumented, like the other Yahoo feeds. One series per request (several together come back truncated). Point in time, but on a fiscal-year EPS, not the next twelve months: see "Yahoo's forward P/E history". Yahoo stopped publishing these series between 2026-12-01 and 2026-12-04; every type now answers empty, which the build reports as a notice. The last published values (to 2026-10-31) are frozen with provenance on the `snapshots` branch under `archive/yahoo-forward-pe/` |
+| **Yahoo** fundamentals-timeseries (`/ws/fundamentals-timeseries/v1/finance/timeseries/<symbol>`, types `monthly`, `quarterly`, `annualForwardPeRatio`) | VALUATION: each company's own forward P/E at every month end back about fifteen months, and at its last four fiscal year ends | Unofficial and undocumented, like the other Yahoo feeds. One series per request (several together come back truncated). Point in time, but on a fiscal-year EPS, not the next twelve months: see "Yahoo's forward P/E history". Yahoo stopped publishing these series between 2026-12-01 and 2026-12-04; every type now answers empty, and the build no longer asks. The last published values (to 2026-10-31) are frozen with provenance on the `snapshots` branch under `archive/yahoo-forward-pe/` |
 | **Yahoo** market cap (quoteSummary `price`) | VALUATION: the market cap of a company whose filings count shares only class by class (Berkshire, Hershey, Ares), so P/E, EV and yields exist for it | Labelled on the row's share basis; such a row stays out of the index and sector P/E aggregates, as its per-share EPS may be in another class's shares |
 | **FRED** BLS semiconductor prices (PCU334413334413, PCU3344133344131, IZ3344, IR21320) | THEMES: US producer and import price indexes for semiconductors | Public domain, keyless CSV, current vintage. BLS indexes of its own product basket, not DRAM or NAND spot quotes. Ids live in config/dashboard.toml |
 | **FRED** housing series (MORTGAGE30US, HOUST, HOUST1F, PERMIT, HSN1F, MSACSR, CSUSHPINSA), GASREGW, DGS10 | THEMES: housing data, the pump price, rate sensitivity | Current vintage, keyless CSV |
@@ -663,6 +663,23 @@ the 512 companies of the universe (2026-10-09):
   horizon), or the fiscal year ends, which are always exactly twelve months
   ahead. Four year ends and fifteen months are not a ten-year history; the
   percentiles above still come from the filed trailing P/E.
+- **Withdrawn, frozen, continued.** Yahoo stopped publishing the series
+  between 2026-12-01 and 2026-12-04. The build no longer asks for it. It reads
+  the last published values, frozen with provenance and hashes on the
+  `snapshots` branch (`archive/yahoo-forward-pe/`: 516 companies, month ends to
+  2026-10-31), and continues the measure from the consensus recorded each
+  evening (`compute/valuation.py`: `fiscal_year_eps`,
+  `computed_forward_points`). The continuation uses Yahoo's own roll rule, takes
+  one point per month end plus the latest day, and prices each day's
+  estimates at that day's close on that day's share basis (the snapshot's own
+  price from 2026-12-21). When `0y` is labelled with a fiscal year that has
+  already ended, the year is assigned by continuity with the values before it.
+  Companies whose estimates are in a currency other than their price are left
+  out. On the 449 companies both sources carry for October 2026, the two
+  agreed to a median 1.4% (81% within 5%); the rest are basis differences
+  (GAAP against adjusted, REIT FFO). The chart draws the two as separate
+  series and the table names its source. Year-over-year comparisons join them,
+  since both use the same definition and therefore the same horizon.
 - **One series per request.** Asked for monthly, quarterly and annual in a
   single call, Yahoo answers with only the last four monthly points. The source
   makes three requests per company (1,536 in about 80 seconds; weekly-cached) and

@@ -120,6 +120,18 @@ def configured_root() -> str:
     return str(load_config().get("snapshots", {}).get("root", "data/snapshots"))
 
 
+def _number(value) -> float | None:
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if pd.isna(value) else value
+
+
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
 def consensus_history(since: date, until: date) -> dict[str, dict[str, dict]]:
     """{day: {symbol: trend}} from the recorded consensus files, each trend in
     estimates.parse_trend's shape (end, eps, low, high and revenue per period)."""
@@ -141,7 +153,11 @@ def consensus_history(since: date, until: date) -> dict[str, dict[str, dict]]:
                         "eps": None if pd.isna(row.eps) else float(row.eps),
                         "low": None if pd.isna(row.eps_low) else float(row.eps_low),
                         "high": None if pd.isna(row.eps_high) else float(row.eps_high),
-                        "revenue": None if pd.isna(getattr(row, "revenue", None)) else float(row.revenue)}
+                        "revenue": None if pd.isna(getattr(row, "revenue", None)) else float(row.revenue),
+                        # Recorded from 2026-12-21; absent (None) in earlier files.
+                        "price": _number(getattr(row, "price", None)),
+                        "eps_currency": _text(getattr(row, "eps_currency", None)),
+                        "price_currency": _text(getattr(row, "price_currency", None))}
                 out[day.isoformat()] = trends
         day += timedelta(days=1)
     return out
@@ -194,3 +210,28 @@ def gamma_records(until: date, *, sessions: int) -> list[dict]:
         if len(out) >= sessions:
             break
     return out[::-1]
+
+
+YAHOO_FORWARD_PE_ARCHIVE = "archive/yahoo-forward-pe/points.csv.gz"
+
+
+def yahoo_forward_pe_archive() -> tuple[dict[str, dict], str | None]:
+    """Yahoo's forward P/E history as last published, frozen on the snapshots branch.
+
+    ``({symbol: {monthly, quarterly, annual: [{date, pe}]}}, last point date)``,
+    in sources.forward_pe_history.fetch_series's shape; empty without the archive.
+    """
+    path = root() / YAHOO_FORWARD_PE_ARCHIVE
+    try:
+        frame = pd.read_csv(path, compression="gzip", dtype={"symbol": str, "series": str, "date": str})
+    except (OSError, ValueError):
+        return {}, None
+    out: dict[str, dict] = {}
+    for row in frame.sort_values(["symbol", "series", "date"]).itertuples(index=False):
+        value = _number(row.forward_pe)
+        if value is None or value <= 0:
+            continue
+        entry = out.setdefault(row.symbol, {"monthly": [], "quarterly": [], "annual": [], "unread": []})
+        if row.series in entry:
+            entry[row.series].append({"date": row.date, "pe": value})
+    return out, (frame["date"].max() if len(frame) else None)

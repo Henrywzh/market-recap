@@ -223,9 +223,9 @@ def test_row_fields_are_blank_without_a_history_and_come_from_the_latest_point_w
 def test_report_separates_no_history_from_failures_and_counts_full_years_and_gaps():
     full = V.fiscal_forward(_found(monthly=[(f"2025-{m:02d}-28", 10.0 + m) for m in range(1, 13)], annual=[("2024-12-31", 12.0)]))
     short = V.fiscal_forward(_found(monthly=[("2026-06-30", 14.0), ("2026-08-31", 400.0)], annual=[("2025-12-31", 1.0)], unread=["quarterly"]))
-    report = panel._fiscal_report(5, {"A": full, "B": short}, {"NEW": F.NO_HISTORY, "BAD": "monthly: HTTP 429"})
+    report = panel._fiscal_report(5, {"A": full, "B": short}, {"NEW": panel.NOT_IN_ARCHIVE}, {"PDD": "estimates in CNY"})
     assert report["companies"] == 2 and report["full_monthly"] == 1 and report["full_monthly_points"] == panel.FULL_MONTHLY_POINTS
-    assert report["none"] == ["NEW"] and report["failed"] == {"BAD": "monthly: HTTP 429"}
+    assert report["none"] == ["NEW"] and report["failed"] == {} and report["computed_excluded"] == {"PDD": "estimates in CNY"}
     assert report["unread"] == {"B": ["quarterly"]} and report["extreme"] == ["B"]
     assert report["missing_months"] == {"2026-07": 1}
     assert report["roll_months"] == V.FY_ROLL_MONTHS and report["extreme_above"] == V.EXTREME_FORWARD_PE
@@ -233,30 +233,23 @@ def test_report_separates_no_history_from_failures_and_counts_full_years_and_gap
 
 # --- validation --------------------------------------------------------------------------------------------------
 def _report(**kw):
-    return {"universe": 100, "companies": 90, "full_monthly": 85, "full_monthly_points": 12, "failed": {}, "unread": {}} | kw
+    return {"universe": 100, "companies": 90, "computed_companies": 95, "full_monthly": 85, "full_monthly_points": 12} | kw
 
 
 def test_a_healthy_history_raises_nothing_and_an_absent_one_is_not_this_checks_business():
     assert validate._check_fiscal_forward(_report()) == [] and validate._check_fiscal_forward(None) == []
 
 
-def test_truncated_answers_and_unread_names_are_warned():
+def test_a_truncated_archive_or_a_missing_one_warns():
     truncated = validate._check_fiscal_forward(_report(full_monthly=20))
-    assert len(truncated) == 1 and "truncated" in truncated[0].detail
-    many = validate._check_fiscal_forward(_report(failed={str(i): "x" for i in range(6)}))
-    assert len(many) == 1 and "6 of 100" in many[0].detail
-    assert validate._check_fiscal_forward(_report(companies=0))[0].severity == "warning"
+    assert len(truncated) == 1 and truncated[0].severity == "warning" and "monthly points" in truncated[0].detail
+    missing = validate._check_fiscal_forward(_report(companies=0, full_monthly=0))
+    assert [f.severity for f in missing] == ["warning"] and "archive" in missing[0].detail
 
 
-def test_an_empty_answer_for_every_company_is_a_notice_but_a_refusal_still_warns():
-    """Yahoo stopped publishing the series: every name answers with nothing. No
-    rerun can change that, so it is named rather than blocking the build."""
-    withdrawn = validate._check_fiscal_forward(_report(companies=0, full_monthly=0, none=[str(i) for i in range(100)]))
-    assert [f.severity for f in withdrawn] == ["notice"] and "missing" in withdrawn[0].detail
-    stray = _report(companies=0, full_monthly=0, none=[str(i) for i in range(99)], failed={"X": "HTTP 429"})
-    assert [f.severity for f in validate._check_fiscal_forward(stray)] == ["notice"]
-    refused = _report(companies=0, full_monthly=0, none=[str(i) for i in range(70)], failed={str(i): "HTTP 429" for i in range(30)})
-    assert [f.severity for f in validate._check_fiscal_forward(refused)] == ["warning"]
+def test_a_thin_computed_series_is_a_notice():
+    thin = validate._check_fiscal_forward(_report(computed_companies=10))
+    assert [f.severity for f in thin] == ["notice"] and "10 of 100" in thin[0].detail
 
 
 # --- the ticker artifact -----------------------------------------------------------------------------------------
@@ -290,3 +283,64 @@ def test_the_ticker_artifact_carries_the_yahoo_series_beside_the_recorded_ntm_on
 
 def test_an_artifact_without_a_yahoo_history_says_so_with_null(monkeypatch, tmp_path):
     assert _artifact(monkeypatch, tmp_path, None)["fiscal_forward"] is None
+
+
+# --- our own continuation, from the recorded consensus ------------------------------------------------------------
+def _trend(end, eps0, eps1, **extra):
+    return {"0y": {"end": end, "eps": eps0, **extra}, "+1y": {"end": None, "eps": eps1, **extra}}
+
+
+def test_a_stale_end_label_after_a_year_end_is_read_by_the_values():
+    """AVGO, December 2026: the labels went back to the October year just ended while
+    the values had moved on to the next two years."""
+    days = [("2026-12-10", _trend("2027-10-31", 14.0, 17.0)),
+            ("2026-12-11", _trend("2027-10-31", 14.1, 17.1)),
+            ("2026-12-15", _trend("2026-10-31", 14.1, 17.2))]                     # label one year stale
+    eps = V.fiscal_year_eps(days)
+    assert eps["2026-12-15"] == {"2027-10-31": 14.1, "2028-10-31": 17.2}
+    # A label that is merely the year in progress is taken as given.
+    assert V.fiscal_year_eps([("2026-10-01", _trend("2026-12-31", 5.0, 6.0))])["2026-10-01"] == {"2026-12-31": 5.0, "2027-12-31": 6.0}
+
+
+def test_the_target_year_rolls_three_months_before_it_ends():
+    years = {"2026-12-31": 5.0, "2027-12-31": 6.0}
+    assert V.target_fiscal_year("2026-08-31", years) == "2026-12-31"           # 4 months left
+    assert V.target_fiscal_year("2026-09-30", years) == "2027-12-31"           # 3 left: the roll month, as is_roll_month says
+    assert V.is_roll_month("2026-09-30", 12)
+
+
+def test_computed_points_are_month_ends_and_the_latest_day_with_horizon_roll_and_losses():
+    eps = {"2026-08-31": {"2026-12-31": 5.0, "2027-12-31": 6.0},
+           "2026-09-15": {"2026-12-31": 5.0, "2027-12-31": 6.0},
+           "2026-09-30": {"2026-12-31": 5.0, "2027-12-31": 6.0},
+           "2026-11-27": {"2026-12-31": 5.0, "2027-12-31": -1.0},
+           "2026-12-18": {"2026-12-31": 5.0, "2027-12-31": 6.5}}
+    points = V.computed_forward_points(eps, lambda day: 60.0)
+    assert [p["date"] for p in points] == ["2026-08-31", "2026-09-30", "2026-11-27", "2026-12-18"]
+    assert [p["fiscal_year_end"] for p in points] == ["2026-12-31", "2027-12-31", "2027-12-31", "2027-12-31"]
+    assert [p["rolled"] for p in points] == [False, True, False, False] and points[1]["horizon"] == 15
+    assert points[0]["pe"] == 12.0 and points[2]["pe"] is None and points[3]["pe"] == pytest.approx(60 / 6.5)
+
+
+def test_the_archive_and_our_points_join_for_the_year_ago_comparison_but_stay_apart():
+    computed = V.computed_forward_points({"2026-12-18": {"2027-12-31": 6.0, "2028-12-31": 7.0}}, lambda day: 60.0)
+    out = V.fiscal_forward(_found(monthly=[("2025-12-31", 12.5), ("2026-10-31", 11.0)], annual=[("2025-12-31", 12.5)]), computed)
+    assert [p["date"] for p in out["points"]] == ["2025-12-31", "2026-10-31"]         # Yahoo's own, untouched
+    assert out["computed"][0]["series"] == "computed" and out["latest"]["date"] == "2026-12-18"
+    assert out["year_ago"]["date"] == "2025-12-31" and out["year_ago"]["change_pct"] == pytest.approx(-20.0)
+    assert out["missing_months"][-1] == "2026-11" and "2026-12" not in out["missing_months"]
+    alone = V.fiscal_forward(None, computed)                                          # a company Yahoo never covered
+    assert alone["year_end_month"] == 12 and alone["points"] == [] and alone["latest"]["pe"] == 10.0
+
+
+def test_panel_puts_a_pre_split_close_on_its_own_basis_and_skips_foreign_currency_estimates():
+    import pandas as pd
+    closes = pd.Series([10.0, 10.0, 10.0], index=pd.to_datetime(["2026-10-30", "2026-11-27", "2026-12-18"]))
+    splits = V.split_lookup(pd.Series([8.0], index=pd.to_datetime(["2026-11-20"])))   # an 8-for-1 on 11-20
+    recorded = {"2026-10-30": {"S": _trend("2027-06-30", 2.0, 4.0)},                    # pre-split EPS
+                "2026-11-27": {"S": _trend("2027-06-30", 0.25, 0.5)},
+                "2026-12-18": {"S": _trend("2027-06-30", 0.25, 0.5, price=12.0)}}       # the snapshot's own price
+    points, why = panel._computed_fiscal("S", closes, splits, recorded, None)
+    assert why is None and [p["pe"] for p in points] == [40.0, 40.0, 48.0]
+    foreign = {"2026-12-18": {"PDD": _trend("2026-12-31", 72.0, 80.0)}}
+    assert panel._computed_fiscal("PDD", closes, splits, foreign, {"0y": {"eps_currency": "CNY"}}) == ([], "estimates in CNY")

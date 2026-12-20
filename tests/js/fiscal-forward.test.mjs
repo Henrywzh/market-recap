@@ -31,7 +31,7 @@ test('the chart gets one date axis, the line and the year-end markers on it', ()
 
 test('the tooltip says how far ahead the EPS is, and flags the roll and the year ends', () => {
   const data = FF.chartData(goldman);
-  assert.match(FF.tooltipText('2025-09-30', data), /15\.2x · EPS 15 months ahead/);
+  assert.match(FF.tooltipText('2025-09-30', data), /Yahoo 15\.2x · EPS 15 months ahead/);
   assert.match(FF.tooltipText('2025-09-30', data), /moved to the next fiscal year/);
   assert.match(FF.tooltipText('2025-12-31', data), /fiscal year end: 15\.9x, 12 months ahead/);
   assert.equal(FF.tooltipText('1999-01-01', data), '');
@@ -42,7 +42,8 @@ test('the table names the horizon, compares the same month, lists year ends, and
   assert.equal(rows['Forward P/E, Yahoo (fiscal-year EPS)'], '15.9x · 4 months ahead · 2026-08-31');
   assert.equal(rows['Same month a year earlier'], '17.1x (2025-08-31) · -7% at the same horizon');
   assert.equal(rows['At fiscal year ends (12 months ahead)'], 'Dec 2024 13.9x · Dec 2025 15.9x');
-  assert.equal(rows['No Yahoo point for'], '2026-07');
+  assert.equal(rows['No point for'], '2026-07');
+  assert.equal(rows.Sources, 'Yahoo as published to 2026-08-31');
 });
 
 test('the long rows wrap so one of them cannot widen the whole table', () => {
@@ -85,4 +86,22 @@ test('the quantile interpolates, as the history charts do', () => {
   assert.equal(FF.quantile([1, 2, 3, 4], 0.5), 2.5);
   assert.equal(FF.quantile([5], 0.9), 5);
   assert.equal(FF.quantile([], 0.5), null);
+});
+
+test('our computed continuation is its own series, named in the tooltip and the table', () => {
+  const ours = (date, pe, eps, horizon, rolled = false) => ({ date, pe, eps, horizon, rolled, series: 'computed', fiscal_year_end: '2027-12-31' });
+  const fiscal = {
+    ...goldman,
+    computed: [ours('2026-10-30', 13.2, 41.0, 14, true), ours('2026-11-27', null, -1.0, 13), ours('2026-12-18', 11.9, 45.0, 12)],
+    latest: ours('2026-12-18', 11.9, 45.0, 12),
+  };
+  const data = FF.chartData(fiscal);
+  assert.deepEqual(data.computedPairs, [['2026-10-30', 13.2], ['2026-11-27', null], ['2026-12-18', 11.9]]);   // a loss is a gap
+  assert.equal(data.linePairs.length, 5);                                                                  // Yahoo's line untouched
+  assert.ok(data.rolled.includes('2026-10-30'));
+  assert.match(FF.tooltipText('2026-12-18', data), /Computed 11\.9x · FY 2027-12 EPS \$45\.00, 12 months ahead/);
+  assert.match(FF.tooltipText('2026-11-27', data), /consensus is a loss/);
+  const rows = Object.fromEntries(FF.tableRows(fiscal));
+  assert.equal(rows['Forward P/E, fiscal-year EPS (computed)'], '11.9x · 12 months ahead · 2026-12-18');
+  assert.equal(rows.Sources, 'Yahoo as published to 2026-08-31 · computed from recorded consensus since 2026-10-30');
 });

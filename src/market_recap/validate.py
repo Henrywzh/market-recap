@@ -215,27 +215,24 @@ FISCAL_FORWARD_FULL_SHARE = 0.80
 
 
 def _check_fiscal_forward(report: dict | None) -> list[Finding]:
-    """Yahoo's forward P/E history is optional, so a gap is named rather than failed."""
+    """The fiscal-year forward P/E: Yahoo's frozen archive and our computed continuation.
+
+    Both are optional for the page, so a gap is named rather than failed; a
+    missing archive or a computed series that covers few companies warns."""
     if not report:
         return []
     universe, companies = report.get("universe") or 0, report.get("companies") or 0
-    if not companies:
-        # Every company answered, each with an empty series: Yahoo stopped
-        # publishing the history (it did in December 2026), which no rerun can
-        # change. The panel shows it as missing; it is named, not a blocker.
-        # Refusals beyond the usual tolerance (Yahoo refusing the client) still warn.
-        none, failed = len(report.get("none") or []), len(report.get("failed") or {})
-        if universe and none + failed >= universe and failed <= VALUATION_TOLERATED_SHARE * universe:
-            return [Finding("notice", "valuation", "Yahoo published no forward P/E history for any company; the series is shown as missing")]
-        return [Finding("warning", "valuation", "Yahoo's forward P/E history was not read for any company")]
     out = []
-    failed = len(report.get("failed") or {}) + len(report.get("unread") or {})
-    if failed > VALUATION_TOLERATED_SHARE * universe:
-        out.append(Finding("warning", "valuation", f"Yahoo's forward P/E history could not be read in full for {failed} of {universe} companies"))
-    full = report.get("full_monthly") or 0
-    if full < FISCAL_FORWARD_FULL_SHARE * companies:
-        out.append(Finding("warning", "valuation",
-                           f"only {full} of {companies} companies have {report.get('full_monthly_points')} monthly forward P/E points; Yahoo's answers may be truncated"))
+    if not companies:
+        out.append(Finding("warning", "valuation", "Yahoo's frozen forward P/E archive was not read (snapshots branch archive/yahoo-forward-pe)"))
+    else:
+        full = report.get("full_monthly") or 0
+        if full < FISCAL_FORWARD_FULL_SHARE * companies:
+            out.append(Finding("warning", "valuation",
+                               f"only {full} of {companies} companies in the Yahoo archive have {report.get('full_monthly_points')} monthly points"))
+    computed = report.get("computed_companies") or 0
+    if universe and computed < FISCAL_FORWARD_FULL_SHARE * universe:
+        out.append(Finding("notice", "valuation", f"forward P/E computed from the recorded consensus for {computed} of {universe} companies"))
     return out
 
 

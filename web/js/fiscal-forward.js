@@ -1,6 +1,9 @@
-// Yahoo's own forward P/E history for one company, as the ticker artifact carries it
-// (`fiscal_forward`, built in compute/valuation.py). Pure functions: the chart and
-// the table in tabs/valuation.js are drawn from what these return.
+// The fiscal-year forward P/E for one company, as the ticker artifact carries it
+// (`fiscal_forward`, built in compute/valuation.py): Yahoo's own history as last
+// published (`points`, frozen after Yahoo withdrew it in December 2026), then the same
+// measure computed from the consensus recorded each evening (`computed`). The two are
+// kept apart -- two series on the chart, named in the table. Pure functions: the chart
+// and the table in tabs/valuation.js are drawn from what these return.
 //
 // This is a different measure from the recorded next-twelve-months multiple: Yahoo's
 // EPS is a fiscal year's consensus that moves to the next year three months before the
@@ -43,19 +46,24 @@ const monthYear = (date) => `${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slic
 // the fiscal year ends (exactly twelve months ahead) as separate markers.
 export function chartData(fiscal) {
   const points = fiscal.points || [];
+  const computed = fiscal.computed || [];
   const annual = fiscal.annual || [];
-  const dates = [...new Set([...points.map((p) => p.date), ...annual.map((a) => a.date)])].sort();
+  const dates = [...new Set([...points.map((p) => p.date), ...computed.map((p) => p.date), ...annual.map((a) => a.date)])].sort();
   const byDate = new Map(points.map((p) => [p.date, p]));
+  const ours = new Map(computed.map((p) => [p.date, p]));
   const yearEnd = new Map(annual.map((a) => [a.date, a.pe]));
   return {
     dates,
     // [date, value] pairs for a time axis: the year ends are four years apart from the
     // monthly points, and an even spacing by index would draw them as neighbours.
     linePairs: points.map((p) => [p.date, p.pe]),
+    // A forecast loss is a gap in the computed line, not a zero.
+    computedPairs: computed.map((p) => [p.date, present(p.pe) ? p.pe : null]),
+    computed: dates.map((d) => (ours.has(d) ? ours.get(d) : null)),
     annualPairs: annual.map((a) => [a.date, a.pe]),
     line: dates.map((d) => (byDate.has(d) ? byDate.get(d).pe : null)),
     annual: dates.map((d) => (yearEnd.has(d) ? yearEnd.get(d) : null)),
-    rolled: points.filter((p) => p.rolled).map((p) => p.date),
+    rolled: [...points, ...computed].filter((p) => p.rolled).map((p) => p.date),
     horizon: Object.fromEntries(points.filter((p) => present(p.horizon)).map((p) => [p.date, p.horizon])),
   };
 }
@@ -67,9 +75,15 @@ export function tooltipText(date, data) {
   const parts = [`<b>${date}</b>`];
   if (present(data.line[i])) {
     const horizon = data.horizon[date];
-    parts.push(`${num(data.line[i], 1)}x` + (present(horizon) ? ` · EPS ${horizon} months ahead` : ''));
-    if (data.rolled.includes(date)) parts.push('EPS moved to the next fiscal year');
+    parts.push(`Yahoo ${num(data.line[i], 1)}x` + (present(horizon) ? ` · EPS ${horizon} months ahead` : ''));
   }
+  const ours = data.computed?.[i];
+  if (ours) {
+    parts.push(present(ours.pe)
+      ? `Computed ${num(ours.pe, 1)}x · FY ${ours.fiscal_year_end.slice(0, 7)} EPS $${num(ours.eps, 2)}, ${ours.horizon} months ahead`
+      : `Computed: n/m (FY ${ours.fiscal_year_end.slice(0, 7)} consensus is a loss)`);
+  }
+  if (data.rolled.includes(date)) parts.push('EPS moved to the next fiscal year');
   if (present(data.annual[i])) parts.push(`fiscal year end: ${num(data.annual[i], 1)}x, 12 months ahead`);
   return parts.join('<br>');
 }
@@ -79,11 +93,12 @@ export function tooltipText(date, data) {
 export function tableRows(fiscal) {
   const latest = fiscal.latest;
   const ago = fiscal.year_ago;
+  const computed = latest?.series === 'computed';
   const rows = [[
-    'Forward P/E, Yahoo (fiscal-year EPS)',
+    computed ? 'Forward P/E, fiscal-year EPS (computed)' : 'Forward P/E, Yahoo (fiscal-year EPS)',
     latest && present(latest.pe)
       ? `${num(latest.pe, 1)}x · ${present(latest.horizon) ? `${latest.horizon} months ahead` : 'horizon unknown'} · ${latest.date}`
-      : DASH,
+      : latest ? `n/m (forecast loss) · ${latest.date}` : DASH,
     true,
   ], [
     'Same month a year earlier',
@@ -99,7 +114,12 @@ export function tableRows(fiscal) {
     true,
   ]];
   const missing = fiscal.missing_months || [];
-  if (missing.length) rows.push(['No Yahoo point for', missing.join(', '), true]);
+  const yahooLast = (fiscal.points || []).at(-1)?.date;
+  if (yahooLast || (fiscal.computed || []).length) {
+    rows.push(['Sources', [yahooLast ? `Yahoo as published to ${yahooLast}` : 'no Yahoo history',
+      (fiscal.computed || []).length ? `computed from recorded consensus since ${fiscal.computed[0].date}` : null].filter(Boolean).join(' · '), true]);
+  }
+  if (missing.length) rows.push(['No point for', missing.join(', '), true]);
   if ((fiscal.unread || []).length) rows.push(['Not read from Yahoo', fiscal.unread.join(', '), true]);
   return rows;
 }

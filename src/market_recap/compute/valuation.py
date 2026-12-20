@@ -14,7 +14,7 @@ figures would rank banks on accounting, not on value or quality.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import math
 from statistics import pstdev
@@ -770,8 +770,94 @@ def missing_months(dates: Sequence[str]) -> list[str]:
     return [f"{i // 12:04d}-{i % 12 + 1:02d}" for i in range(first, last + 1) if i not in have]
 
 
-def fiscal_forward(found: dict | None) -> dict | None:
-    """One company's Yahoo history, ready to draw; None when it has no points.
+# --- Our own fiscal-year forward P/E, from the recorded consensus ------------------
+# Yahoo stopped publishing its history in December 2026 (frozen on the snapshots
+# branch). The same measure is computed from the consensus recorded each evening:
+# the close over the consensus EPS of the fiscal year Yahoo's rule picks (the
+# earliest year ending more than FY_ROLL_MONTHS months later). On 449 companies
+# both carried for October 2026 the two agreed to a median 1.4% (81% within 5%);
+# the rest were differences of basis (GAAP vs adjusted, REIT FFO) and currency.
+
+def _month_end(date: str) -> str:
+    return (pd.Timestamp(date) + pd.offsets.MonthEnd(0)).date().isoformat()
+
+
+def _years_later(end: str, years: int) -> str:
+    return (pd.Timestamp(end) + pd.DateOffset(years=years) + pd.offsets.MonthEnd(0)).date().isoformat()
+
+
+def fiscal_year_eps(days: Sequence[tuple[str, Mapping | None]]) -> dict[str, dict[str, float]]:
+    """``{day: {fiscal year end: eps}}`` from each day's ``0y`` and ``+1y`` consensus.
+
+    Yahoo's ``end`` label can lag a year end: after AVGO's and CIEN's October
+    year ends the values moved on to the next two years while the label went
+    back to the year just ended. Once the labelled year has ended, the reading
+    (labels as given, or one year stale) whose values are nearer the last ones
+    seen for the same years is kept. ``days`` oldest first.
+    """
+    last: dict[str, float] = {}
+    out: dict[str, dict[str, float]] = {}
+    for day, trend in days:
+        trend = trend or {}
+        this, nxt = trend.get("0y") or {}, trend.get("+1y") or {}
+        if not this.get("end") or this.get("eps") is None or nxt.get("eps") is None:
+            continue
+        end = _month_end(this["end"])
+        given = {end: float(this["eps"]), _years_later(end, 1): float(nxt["eps"])}
+        pick = given
+        if end < day:
+            stale = {_years_later(end, 1): float(this["eps"]), _years_later(end, 2): float(nxt["eps"])}
+
+            def distance(reading: dict[str, float]) -> float:
+                gaps = [abs(math.log(v / last[k])) for k, v in reading.items() if k in last and v > 0 and last[k] > 0]
+                return sum(gaps) / len(gaps) if gaps else math.inf
+
+            if distance(stale) < distance(given):
+                pick = stale
+        last.update(pick)
+        out[day] = pick
+    return out
+
+
+def target_fiscal_year(day: str, ends) -> str | None:
+    """Yahoo's rule: the earliest fiscal year ending more than FY_ROLL_MONTHS months after ``day``."""
+    ahead = sorted(e for e in ends if _month_index(e) - _month_index(day) > FY_ROLL_MONTHS)
+    return ahead[0] if ahead else None
+
+
+def computed_forward_points(eps_by_day: Mapping[str, Mapping[str, float]], price_on) -> list[dict]:
+    """One point per calendar month (its last recorded day), the latest day included.
+
+    ``price_on(day)`` is the close on that day's share basis (the basis the day's
+    estimates are on), or None. A forecast loss gives no multiple; the point is
+    still listed with its EPS so the gap is explained.
+    """
+    by_month: dict[str, str] = {}
+    for day in sorted(eps_by_day):
+        by_month[day[:7]] = day
+    points, previous = [], None
+    for day in sorted(by_month.values()):
+        years = eps_by_day[day]
+        end = target_fiscal_year(day, years)
+        price = price_on(day)
+        if end is None or price is None:
+            continue
+        eps = years[end]
+        points.append({"date": day, "series": "computed", "pe": price / eps if eps > 0 else None,
+                       "eps": eps, "price": price, "fiscal_year_end": end,
+                       "horizon": _month_index(end) - _month_index(day),
+                       "rolled": previous is not None and end != previous})
+        previous = end
+    return points
+
+
+def fiscal_forward(found: dict | None, computed: Sequence[dict] = ()) -> dict | None:
+    """One company's Yahoo history and our computed continuation, ready to draw; None when neither has a point.
+
+    ``computed`` (computed_forward_points) is kept as its own list and never
+    merged into Yahoo's points: the chart draws the two apart. ``latest`` is the
+    newest point of either, and ``year_ago`` compares it with the same month a
+    year earlier from either -- the same definition, so the same horizon.
 
     ``points`` are the monthly and quarterly points merged, each with the
     ``horizon`` of its EPS in months and ``rolled`` at the month the EPS moved
@@ -781,21 +867,26 @@ def fiscal_forward(found: dict | None) -> dict | None:
     ahead, so comparable across companies and years. Values are as Yahoo
     published them.
     """
-    if not found:
-        return None
+    found = found or {}
+    computed = list(computed)
     annual = found.get("annual") or []
     year_end = fiscal_year_end_month(annual)
+    if year_end is None and computed:
+        year_end = fiscal_year_end_month([{"date": p["fiscal_year_end"]} for p in computed])
     merged = merge_points(found.get("monthly") or [], found.get("quarterly") or [])
-    if not merged and not annual:
+    if not merged and not annual and not computed:
         return None
 
     points = [{"date": p["date"], "series": p["series"], "pe": p["pe"],
                "horizon": None if year_end is None else forward_horizon_months(p["date"], year_end),
                "rolled": year_end is not None and is_roll_month(p["date"], year_end)} for p in merged]
-    latest = points[-1] if points else None
+    ours = [{"date": p["date"], "series": "computed", "pe": p["pe"], "horizon": p["horizon"], "rolled": p["rolled"],
+             "eps": p["eps"], "fiscal_year_end": p["fiscal_year_end"]} for p in computed]
+    both = sorted(points + ours, key=lambda p: (p["date"], p["series"] == "computed"))
+    latest = both[-1] if both else None
     year_ago = None
     if latest:
-        earlier = next((p for p in points if _month_index(p["date"]) == _month_index(latest["date"]) - 12), None)
+        earlier = next((p for p in both if _month_index(p["date"]) == _month_index(latest["date"]) - 12), None)
         if earlier:
             change = None
             if latest["pe"] is not None and earlier["pe"] is not None:
@@ -804,10 +895,11 @@ def fiscal_forward(found: dict | None) -> dict | None:
     return {
         "year_end_month": year_end,
         "points": points,
+        "computed": ours,
         "annual": [{"date": p["date"], "pe": p["pe"]} for p in annual],
         "latest": latest,
         "year_ago": year_ago,
-        "missing_months": missing_months([p["date"] for p in points]),
+        "missing_months": missing_months([p["date"] for p in both]),
         "unread": found.get("unread") or [],
     }
 

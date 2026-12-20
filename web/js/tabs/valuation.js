@@ -443,7 +443,7 @@ function epsChart(node, history) {
 // dashed vertical marks the month Yahoo's EPS moved on to the next fiscal year.
 function fiscalForwardChart(node, fiscal) {
   const data = FF.chartData(fiscal);
-  const cap = FF.axisCap([...data.line, ...data.annual]);
+  const cap = FF.axisCap([...data.line, ...data.annual, ...data.computedPairs.map(([, v]) => v)]);
   render(node, (option, p) => ({
     ...option,
     grid: { ...option.grid, top: 22, bottom: 28, right: 16 },
@@ -453,13 +453,17 @@ function fiscalForwardChart(node, fiscal) {
     yAxis: { ...option.yAxis, max: cap ?? undefined, axisLabel: { color: p.dim, fontSize: 10, formatter: (v) => `${v}x` } },
     series: [
       {
-        name: 'month and fiscal-quarter ends', type: 'line', data: data.linePairs, showSymbol: true, symbolSize: 4, connectNulls: false,
+        name: 'Yahoo, as published', type: 'line', data: data.linePairs, showSymbol: true, symbolSize: 4, connectNulls: false,
         itemStyle: { color: p.text }, lineStyle: { width: 1.2, color: p.text },
         markLine: {
           silent: true, symbol: 'none',
           label: { color: p.dim, fontSize: 9, position: 'insideEndTop', formatter: 'next FY' },
           data: data.rolled.map((d) => ({ xAxis: d, lineStyle: { color: p.faint, type: 'dashed' } })),
         },
+      },
+      {
+        name: 'computed from recorded consensus', type: 'line', data: data.computedPairs, showSymbol: true, symbolSize: 5,
+        connectNulls: false, itemStyle: { color: p.blue }, lineStyle: { width: 1.4, color: p.blue, type: 'dashed' },
       },
       {
         name: 'fiscal year end (12 months ahead)', type: 'line', data: data.annualPairs, showSymbol: true, symbolSize: 9,
@@ -585,8 +589,8 @@ export async function renderEarningsForward(host, symbol, data) {
           + 'A gap where either is a loss or missing.' }),
       ]),
       el('div', {}, fiscal === undefined ? [] : [
-        el('div', { class: 'card-title', text: 'FORWARD P/E · YAHOO\'S OWN HISTORY, FISCAL-YEAR EPS' }),
-        fiscal ? fiscalNode : el('div', { class: 'gap', text: 'Yahoo has no forward P/E history for this company.' }),
+        el('div', { class: 'card-title', text: 'FORWARD P/E · FISCAL-YEAR EPS · YAHOO, THEN COMPUTED' }),
+        fiscal ? fiscalNode : el('div', { class: 'gap', text: 'No fiscal-year forward P/E for this company: not in Yahoo\'s archive and no recorded consensus.' }),
       ]),
     ]),
     historyTable(history, view),
@@ -606,8 +610,12 @@ export async function renderEarningsForward(host, symbol, data) {
       + (data.pe_history.disagree.length ? ` (${data.pe_history.disagree.join(', ')}) — usually a merger or spin-off `
         + 'moving the share count, preferred dividends, or a large minority interest' : '')
       + `. The axis stops at ${AGGREGATE_AXIS_CAP}x the 90th percentile when a spike (earnings near zero) would flatten the rest; the table keeps the true range. `
-      + `YAHOO'S OWN FORWARD P/E is what Yahoo published at each month end, price over the consensus EPS of a fiscal year as it stood that day `
-      + `(not recomputed with today's estimates). Yahoo moves that EPS to the next fiscal year three months before the year ends, so each point `
+      + `FORWARD P/E, FISCAL-YEAR EPS: the solid line is what Yahoo published at each month end, price over the consensus EPS of a fiscal year as it stood that day `
+      + `(not recomputed with today's estimates); Yahoo withdrew the series in December 2026 and its last published points are kept as they were. `
+      + `The dashed line continues it from the consensus this site records each evening, on Yahoo's own rule, with the close on that day's share basis `
+      + `(month ends, and the latest day). In October 2026, where both exist, they agreed to a median 1.4% (81% of companies within 5%); the rest `
+      + `is a different EPS basis (GAAP against adjusted, REIT FFO). A company whose estimates are in another currency than its price gets no computed point. `
+      + `Yahoo moves that EPS to the next fiscal year three months before the year ends, so each point `
       + `looks 4 to 15 months ahead and the line steps down at the dashed month; it is not the next-twelve-months multiple above and is never joined to it. `
       + `Compare a point with the same month a year earlier, or with the fiscal year ends, which are always twelve months ahead. `
       + `That chart's axis stops at ${FF.AXIS_CAP_FACTOR}x the 75th percentile when near-zero earnings send the multiple into the hundreds; the table keeps the true figure.` })]),

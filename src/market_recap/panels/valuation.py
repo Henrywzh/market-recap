@@ -23,7 +23,7 @@ from ..compute import reverse_dcf as RD
 from ..compute import valuation as V
 from ..compute.reverse_dcf_context import revenue_context
 from ..config import VALUATION_ARTIFACT_DIR
-from ..sources import estimates, forward_pe_history, sec, snapshot_store
+from ..sources import estimates, sec, snapshot_store
 from ..util import ERROR_DETAIL_CHARS, SourceRecord, clean_float, company_name, prune_stale, write_json
 from .financials import cik_for, universe
 
@@ -74,19 +74,23 @@ def _stats_json(stats: dict) -> dict:
 
 
 def _forward_series(symbol: str, prices: pd.Series | None, recorded: dict[str, dict[str, dict]],
-                    today: pd.Timestamp, ntm_today: dict | None) -> dict | None:
+                    today: pd.Timestamp, ntm_today: dict | None, splits=None) -> dict | None:
     """Forward P/E on every recorded day (the close that day over that day's
-    NTM consensus) and today's; the history starts when recording started."""
+    NTM consensus) and today's; the history starts when recording started.
+
+    The closes are split-adjusted to today's shares and each day's estimates are
+    on that day's, so a close before a split is put back on its own basis."""
     if prices is None or prices.dropna().empty:
         return None
     closes = prices.dropna()
+    factor = V.split_lookup(None) if splits is None else splits
     points = {}
     for day, trends in recorded.items():
         stamp = pd.Timestamp(day)
         ntm = V.ntm_eps(trends.get(symbol), stamp)
         at = closes[closes.index <= stamp]
         if ntm and not at.empty:
-            points[day] = (V.forward_pe(float(at.iloc[-1]), ntm), ntm["eps"])
+            points[day] = (V.forward_pe(float(at.iloc[-1]) * factor(day), ntm), ntm["eps"])
     if ntm_today:
         points[today.strftime("%Y-%m-%d")] = (V.forward_pe(float(closes.iloc[-1]), ntm_today), ntm_today["eps"])
     if not points:
@@ -94,6 +98,49 @@ def _forward_series(symbol: str, prices: pd.Series | None, recorded: dict[str, d
     days = sorted(points)
     return {"dates": days, "pe": [clean_float(points[d][0], 2) for d in days],
             "eps_ntm": [clean_float(points[d][1], 4) for d in days], "recorded_days": len(recorded)}
+
+
+NOT_IN_ARCHIVE = "not in the frozen Yahoo archive"
+# A close more than this many calendar days before a recorded day is not that day's.
+CLOSE_LAG_DAYS = 4
+
+
+def _currency(trend: dict | None) -> str | None:
+    for period in ("0y", "+1y"):
+        currency = ((trend or {}).get(period) or {}).get("eps_currency")
+        if currency:
+            return currency
+    return None
+
+
+def _computed_fiscal(symbol: str, prices: pd.Series | None, splits, recorded: dict[str, dict[str, dict]],
+                     trend_today: dict | None) -> tuple[list[dict], str | None]:
+    """Our fiscal-year forward P/E points from the recorded consensus, or why there are none.
+
+    The price is the one the snapshot recorded with the estimates when it has
+    one, else that day's close put back on that day's share basis. Estimates
+    in a currency other than the dollar price (a foreign filer's ADR) give no
+    multiple: the recorded rows before 2026-12-21 carry no currency, so today's
+    answer decides for the whole history."""
+    days = [(day, trends.get(symbol)) for day, trends in sorted(recorded.items()) if trends.get(symbol)]
+    if not days:
+        return [], None
+    currencies = {c for c in [_currency(trend_today)] + [_currency(t) for _, t in days] if c}
+    if currencies - {"USD"}:
+        return [], f"estimates in {', '.join(sorted(currencies - {'USD'}))}"
+    closes = prices.dropna() if prices is not None else pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    by_day = dict(days)
+
+    def price_on(day: str) -> float | None:
+        recorded_price = next(((by_day[day].get(p) or {}).get("price") for p in ("0y", "+1y") if (by_day[day].get(p) or {}).get("price")), None)
+        if recorded_price:
+            return float(recorded_price)
+        at = closes[closes.index <= pd.Timestamp(day)]
+        if at.empty or (pd.Timestamp(day) - at.index[-1]).days > CLOSE_LAG_DAYS:
+            return None
+        return float(at.iloc[-1]) * splits(day)
+
+    return V.computed_forward_points(V.fiscal_year_eps(days), price_on), None
 
 
 def _history(symbol: str, data: sec.Filer, prices: pd.Series | None, splits,
@@ -273,25 +320,30 @@ def _fiscal_fields(fiscal: dict | None) -> dict:
 FULL_MONTHLY_POINTS = 12
 
 
-def _fiscal_report(universe_size: int, fiscal: dict[str, dict], failed: dict[str, str]) -> dict:
-    """What the Yahoo history covers and what it leaves out, named."""
+def _fiscal_report(universe_size: int, fiscal: dict[str, dict], failed: dict[str, str],
+                   excluded: dict[str, str] | None = None) -> dict:
+    """What the Yahoo archive and our computed continuation cover, and what they leave out, named."""
     monthly = {s: sum(1 for p in f["points"] if p["series"] == "monthly") for s, f in fiscal.items()}
+    yahoo = {s for s, f in fiscal.items() if f["points"] or f["annual"]}
     gaps: dict[str, int] = {}
     for f in fiscal.values():
         for month in f["missing_months"]:
             gaps[month] = gaps.get(month, 0) + 1
     return {
         "universe": universe_size,
-        "companies": len(fiscal),
+        "companies": len(yahoo),
+        "computed_companies": sum(1 for f in fiscal.values() if any(p["pe"] is not None for p in f["computed"])),
+        "computed_excluded": dict(sorted((excluded or {}).items())),
         "with_annual": sum(1 for f in fiscal.values() if f["annual"]),
-        "full_monthly": sum(1 for n in monthly.values() if n >= FULL_MONTHLY_POINTS),
+        "full_monthly": sum(1 for s, n in monthly.items() if s in yahoo and n >= FULL_MONTHLY_POINTS),
         "full_monthly_points": FULL_MONTHLY_POINTS,
-        # Expected: Yahoo has no history for a new listing. Anything else is a fetch problem.
-        "none": sorted(s for s, why in failed.items() if why == forward_pe_history.NO_HISTORY),
-        "failed": {s: why for s, why in sorted(failed.items()) if why != forward_pe_history.NO_HISTORY},
+        # Companies the frozen archive does not cover (listed after it, or never covered by Yahoo).
+        "none": sorted(failed),
+        "failed": {},
         "unread": {s: f["unread"] for s, f in sorted(fiscal.items()) if f["unread"]},
         # Kept as published, named so a 3,333x is not read as a valuation.
-        "extreme": sorted(s for s, f in fiscal.items() if any(p["pe"] > V.EXTREME_FORWARD_PE for p in f["points"] + f["annual"])),
+        "extreme": sorted(s for s, f in fiscal.items()
+                          if any(p["pe"] is not None and p["pe"] > V.EXTREME_FORWARD_PE for p in f["points"] + f["annual"] + f["computed"])),
         "missing_months": dict(sorted(gaps.items())),
         "roll_months": V.FY_ROLL_MONTHS,
         "extreme_above": V.EXTREME_FORWARD_PE,
@@ -505,12 +557,12 @@ def build(ctx, *, use_cache: bool = True) -> dict:
         trends, _ = estimates.fetch_trends(sorted(symbols))
     except Exception:
         trends = {}
-    # Yahoo's own fiscal-year forward P/E history, for the ticker artifacts and the rows.
-    try:
-        fiscal_found, fiscal_failed = forward_pe_history.fetch_series(sorted(symbols), use_cache=use_cache)
-    except Exception as exc:  # noqa: BLE001 - optional: the page then has the recorded NTM history only
-        ctx.log.fail("valuation:forward_pe_history", exc)
-        fiscal_found, fiscal_failed = {}, {symbol: str(exc)[:ERROR_DETAIL_CHARS] for symbol in symbols}
+    # Yahoo's own fiscal-year forward P/E history, as last published (Yahoo
+    # withdrew it in December 2026): the frozen copy on the snapshots branch.
+    # From the recorded consensus on, the same measure is computed here.
+    fiscal_found, archive_last = snapshot_store.yahoo_forward_pe_archive()
+    fiscal_failed = {s: NOT_IN_ARCHIVE for s in symbols if s not in fiscal_found}
+    fiscal_excluded: dict[str, str] = {}
     fiscal_by_symbol: dict[str, dict] = {}
     today = pd.Timestamp(ctx.as_of)
     recorded = snapshot_store.consensus_history((today - pd.Timedelta(days=V.HISTORY_SESSIONS * 7 // 5)).date(), today.date())
@@ -540,8 +592,11 @@ def build(ctx, *, use_cache: bool = True) -> dict:
         symbol_splits = V.split_lookup(ctx.splits[symbol] if symbol in ctx.splits.columns else None)
         sector = meta.get(symbol, {}).get("sector")
         ntm = V.ntm_eps(trends.get(symbol), today)
-        forward = _forward_series(symbol, ctx.prices.get(symbol), recorded, today, ntm)
-        fiscal = V.fiscal_forward(fiscal_found.get(symbol))
+        forward = _forward_series(symbol, ctx.prices.get(symbol), recorded, today, ntm, symbol_splits)
+        computed, excluded = _computed_fiscal(symbol, ctx.prices.get(symbol), symbol_splits, recorded, trends.get(symbol))
+        if excluded:
+            fiscal_excluded[symbol] = excluded
+        fiscal = V.fiscal_forward(fiscal_found.get(symbol), computed)
         if fiscal:
             fiscal_by_symbol[symbol] = fiscal
         history = _history(symbol, data, ctx.prices.get(symbol), symbol_splits, sector, forward, fiscal)
@@ -594,19 +649,20 @@ def build(ctx, *, use_cache: bool = True) -> dict:
         status="ok" if not skipped else "partial",
         error=None if not skipped else f"{len(skipped)} of {len(symbols)} not extracted",
     ))
-    fiscal_report = _fiscal_report(len(symbols), fiscal_by_symbol, fiscal_failed)
-    problems = len(fiscal_report["failed"]) + len(fiscal_report["unread"])
+    fiscal_report = _fiscal_report(len(symbols), fiscal_by_symbol, fiscal_failed, fiscal_excluded)
     ctx.log.add(SourceRecord(
-        "yahoo_forward_pe_history", "Yahoo Finance fundamentals-timeseries (forward P/E at each month end)",
+        "yahoo_forward_pe_archive", "Yahoo Finance forward P/E history as last published (frozen, snapshots branch)",
         "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/",
-        observed_date=max((f["latest"]["date"] for f in fiscal_by_symbol.values() if f["latest"]), default=None),
-        rows=len(fiscal_by_symbol),
-        # Dated by the month end it describes, and Yahoo posts a month end
-        # more than five weeks later (August 31 was still the newest point on
-        # October 10), so the window has to carry that lag.
-        policy="monthly_release",
-        status="ok" if not problems else "partial",
-        error=None if not problems else f"{problems} companies not read in full",
+        observed_date=archive_last, rows=fiscal_report["companies"], policy="frozen_archive",
+        status="ok" if fiscal_report["companies"] else "error",
+        error=None if fiscal_report["companies"] else "the frozen archive was not found on the snapshots branch",
+    ))
+    computed_last = max((p["date"] for f in fiscal_by_symbol.values() for p in f["computed"]), default=None)
+    ctx.log.add(SourceRecord(
+        "consensus_forward_pe", "Fiscal-year forward P/E computed from the recorded Yahoo consensus",
+        "https://finance.yahoo.com/", observed_date=computed_last, rows=fiscal_report["computed_companies"],
+        status="ok" if fiscal_report["computed_companies"] else "partial",
+        error=None if fiscal_report["computed_companies"] else "no recorded consensus on this build",
     ))
     return {
         "as_of": ctx.as_of,

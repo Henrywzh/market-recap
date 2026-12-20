@@ -108,6 +108,9 @@ FRESHNESS = {
     "daily_close": {"stale_after_calendar_days": 7},
     "published_curve": {"stale_after_calendar_days": 7},
     "monthly_release": {"stale_after_calendar_days": 100},
+    # A frozen copy of a series its publisher withdrew (Yahoo's forward P/E,
+    # snapshots branch archive/): it is dated by its last point and never updates.
+    "frozen_archive": {"stale_after_calendar_days": 36500},
     # A quarter is dated by its first day and its advance estimate lands about four
     # months later, so the prior quarter stays current until the next one prints.
     "quarterly_release": {"stale_after_calendar_days": 190},
