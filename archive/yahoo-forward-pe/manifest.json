@@ -1,0 +1,38 @@
+{
+  "companies": 516,
+  "definition": "close / consensus EPS of one fiscal year, rolling to the next fiscal year when 3 or fewer months remain (see compute/valuation.forward_horizon_months); values as Yahoo published them",
+  "files": {
+    "points.csv.gz": "51d2e0f16d94edba9f64dcd1b4603e184da3f5a98735606ea4fb078423e92c22",
+    "raw-site-deploy-2026-12-01-fiscal-forward.json.gz": "19797a2391e1ac1be6dbf55cbc63d7da28dfb6db3975add679615ee55dd44b68",
+    "raw-yahoo-timeseries-2026-10-23.tar.gz": "7f8d37cd0e545f12a5f84193fc284e5961bdef16a530ba7fc1a041d7e12bd7eb"
+  },
+  "merge": "union by (symbol, series, date); where both sources have a point the 2026-10-23 answer is kept. On the 8,223 points both carry the values are identical (0 differ by more than 0.1%)",
+  "monthly_points_by_date": {
+    "2026-05-31": 496,
+    "2026-06-30": 498,
+    "2026-07-31": 262,
+    "2026-08-31": 495,
+    "2026-09-30": 467,
+    "2026-10-31": 452
+  },
+  "points": 12750,
+  "points_by_source": {
+    "site-deploy-2026-12-01": 965,
+    "yahoo-timeseries-2026-10-23": 11785
+  },
+  "sources": {
+    "site-deploy-2026-12-01": {
+      "adds": "the 2026-09-30 and 2026-10-31 month-end points",
+      "companies": 480,
+      "origin": "https://73b2942b.market-recap-b5p.pages.dev/artifacts/valuation/<SYMBOL>.json (refresh run 46747686146, as_of 2026-12-01), field fiscal_forward: the same Yahoo series after the site's monthly/quarterly merge"
+    },
+    "yahoo-timeseries-2026-10-23": {
+      "fetched": "2026-10-17/2026-10-23 (file mtimes kept in the tar)",
+      "files": 1566,
+      "origin": "query2.finance.yahoo.com ws/fundamentals-timeseries, one request per company and series, cached by sources/forward_pe_history.py"
+    }
+  },
+  "terms": "Yahoo Finance data, kept only to draw this site's forward P/E history, which the site already published; check Yahoo's terms before any other use",
+  "what": "Yahoo Finance fundamentals-timeseries forward P/E (monthly, quarterly, annual) as last published, frozen",
+  "why": "Yahoo stopped publishing the ForwardPeRatio series between the refresh runs of 2026-12-01 21:20Z (510 companies) and 2026-12-04 09:41Z (2); the series cannot be fetched again"
+}
