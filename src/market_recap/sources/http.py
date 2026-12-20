@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 from contextlib import contextmanager
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -27,6 +29,16 @@ RETRY_DELAY_SECONDS = 5
 # rate-limiting, and caching that as permanent would drop a live feed.
 NOT_FOUND_STATUSES = frozenset({404, 410})
 _STATUS_PREFIX = "market-recap-status:"
+
+# Hosts that answer httpx but not curl in this process. The reverse of FRED:
+# since 2026-12 Nasdaq's edge lets curl's HTTP/1.1 request hang until the
+# timeout (and resets its HTTP/2 stream) while httpx gets a 200 in 0.4s, so
+# every Nasdaq page cost two timed-out curl attempts -- 45s -- before the
+# fallback, and the catalysts panel took 20 minutes. A host lands here only
+# when curl got no HTTP answer at all and httpx then succeeded; it leaves again
+# the first time httpx fails there. Per process, so each build re-learns it.
+_HTTPX_FIRST: set[str] = set()
+_HTTPX_FIRST_LOCK = threading.Lock()
 
 
 def _status_from(stderr: str) -> int | None:
@@ -89,7 +101,16 @@ def get_bytes(
 ) -> bytes:
     merged = {"User-Agent": user_agent or USER_AGENT}
     merged.update(headers or {})
+    host = urlsplit(url).hostname or ""
 
+    if host in _HTTPX_FIRST:
+        try:
+            return _httpx_get(url, merged, timeout)
+        except Exception:  # noqa: BLE001 - the host may have changed; ask curl again below
+            with _HTTPX_FIRST_LOCK:
+                _HTTPX_FIRST.discard(host)
+
+    status = None
     if _CURL:
         # HTTP/1.1 is forced deliberately: FRED's edge intermittently aborts an
         # HTTP/2 stream mid-response ("stream not closed cleanly"), which curl
@@ -128,11 +149,20 @@ def get_bytes(
         curl_error = "curl not available"
 
     try:
-        response = httpx.get(url, headers=merged, timeout=timeout, follow_redirects=True)
-        response.raise_for_status()
-        return response.content
+        content = _httpx_get(url, merged, timeout)
     except Exception as exc:
         raise FetchError(f"{url}: curl failed ({curl_error}); httpx failed ({exc})") from exc
+    if _CURL and not status and host:
+        # curl never got an HTTP answer (a hang or a reset), httpx did.
+        with _HTTPX_FIRST_LOCK:
+            _HTTPX_FIRST.add(host)
+    return content
+
+
+def _httpx_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
+    response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+    response.raise_for_status()
+    return response.content
 
 
 def get_text(url: str, **kwargs) -> str:
