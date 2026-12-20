@@ -23,7 +23,11 @@ from .. import cache
 from ..util import ERROR_DETAIL_CHARS
 
 NAMESPACE = "estimates"
-URL = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/{symbol}?modules=earningsTrend"
+URL = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/{symbol}?modules=earningsTrend,price"
+# The price module rides on the same request: the consensus snapshot records the
+# price and its currency beside the estimates, so a forward multiple can be
+# computed later on one share basis (a split changes both on the same day).
+MODULES = ["earningsTrend", "price"]
 WORKERS = 4
 # Consecutive failures after which the rest of the universe is not asked: one
 # refused name is noise, eight in a row is Yahoo refusing the client.
@@ -80,6 +84,7 @@ def parse_trend(payload: Any) -> dict[str, dict] | None:
             "low": _raw(estimate.get("low")),
             "high": _raw(estimate.get("high")),
             "year_ago_eps": _raw(estimate.get("yearAgoEps")),
+            "eps_currency": estimate.get("earningsCurrency") if isinstance(estimate.get("earningsCurrency"), str) else None,
             "analysts": _raw(estimate.get("numberOfAnalysts")),
             "up_30d": _raw(revisions.get("upLast30days")),
             "down_30d": _raw(revisions.get("downLast30days")),
@@ -94,19 +99,45 @@ def parse_trend(payload: Any) -> dict[str, dict] | None:
     return out or None
 
 
+def parse_quote(payload: Any) -> dict | None:
+    """The last regular-session price as Yahoo stood when the estimates were read.
+
+    ``{"price", "currency", "time"}`` (``time`` is the trade's UTC timestamp,
+    ISO 8601), or ``None`` when the answer carries no usable price.
+    """
+    from datetime import datetime, timezone
+
+    try:
+        price = payload["quoteSummary"]["result"][0]["price"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    value = _raw(price.get("regularMarketPrice")) if isinstance(price, dict) else None
+    if value is None or value <= 0:
+        return None
+    stamp = _raw(price.get("regularMarketTime"))
+    when = datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="seconds") if stamp else None
+    currency = price.get("currency") if isinstance(price.get("currency"), str) else None
+    return {"price": value, "currency": currency, "time": when}
+
+
 def _fetch_one(symbol: str) -> str:
     # yfinance holds the cookie and crumb Yahoo requires; its private _fetch is
     # the one call that keeps endDate, which the public properties drop.
     import yfinance as yf
 
-    payload = yf.Ticker(symbol)._quote._fetch(["earningsTrend"])
+    payload = yf.Ticker(symbol)._quote._fetch(MODULES)
     if not payload:
         raise RuntimeError("empty quoteSummary answer")
     return json.dumps(payload)
 
 
-def fetch_trends(symbols: list[str], *, use_cache: bool = True) -> tuple[dict[str, dict], dict[str, str]]:
-    """Trend per symbol, and the reason for every symbol that has none."""
+def fetch_trends(symbols: list[str], *, use_cache: bool = True,
+                 quotes: dict[str, dict] | None = None) -> tuple[dict[str, dict], dict[str, str]]:
+    """Trend per symbol, and the reason for every symbol that has none.
+
+    Pass a dict as ``quotes`` to also collect :func:`parse_quote` for every
+    symbol with a trend (a cached answer written before the price module was
+    requested has none, and the symbol is left out)."""
     found: dict[str, dict] = {}
     failed: dict[str, str] = {}
     lock = threading.Lock()
@@ -120,18 +151,22 @@ def fetch_trends(symbols: list[str], *, use_cache: bool = True) -> tuple[dict[st
         try:
             text = cache.fetch_text(NAMESPACE, symbol.replace("/", "_"), lambda: _fetch_one(symbol),
                                     kind="daily_file", suffix=".json", use_cache=use_cache)
-            parsed = parse_trend(json.loads(text))
+            payload = json.loads(text)
+            parsed = parse_trend(payload)
         except Exception as exc:  # noqa: BLE001 - one name must not fail the rest
             with lock:
                 streak["n"] += 1
                 failed[symbol] = str(exc)[:ERROR_DETAIL_CHARS] or type(exc).__name__
             return
+        quote = parse_quote(payload) if quotes is not None and parsed is not None else None
         with lock:
             streak["n"] = 0
             if parsed is None:
                 failed[symbol] = "Yahoo has no estimates for this name"
             else:
                 found[symbol] = parsed
+                if quote is not None:
+                    quotes[symbol] = quote
 
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(one, symbols))

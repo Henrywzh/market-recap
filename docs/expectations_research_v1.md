@@ -11,7 +11,7 @@ signal; each is description unless a later test shows it leads.
 | Source | What it holds | History | Usable for |
 |---|---|---|---|
 | EVENTS per-name history (`artifacts/events/<T>.json`) | per report: Nasdaq calendar EPS consensus and actual, surprise, first-session excess move vs the S&P 500, 5/20-day drift after | 8 reports per name, 499 names, 3,546 reports 2024-02 to 2026-10 | the buy-side bar tests below |
-| Consensus snapshots (`data/snapshots/consensus/`) | nightly Yahoo EPS/revenue consensus per period, low/high, analysts, up/down revisions in 30 days | since 2026-09-30 | descriptive now; no pre-report history yet |
+| Consensus snapshots (`data/snapshots/consensus/`) | nightly Yahoo EPS/revenue consensus per period, low/high, analysts, up/down revisions in 30 days; from 2026-12-21 also year-ago EPS, EPS currency and the price (with its currency and time) read in the same request | since 2026-09-30 | descriptive now; no pre-report history yet |
 | Options snapshots (`data/snapshots/options/`) | nightly straddle, ATM IV, 25-delta skew, OI for ~50 names | since 2026-09-30, with gaps | implied vs realised, once a season accrues |
 | Reverse DCF | growth and margin a price implies, under the page's stated WACC, terminal and reinvestment assumptions | computed in the browser per ticker | the implied-growth comparison (needs the solver in Python) |
 | Yahoo earningsTrend (`sources/estimates`) | +1y/+2y EPS and revenue estimates and growth | current only | consensus growth beside implied growth |

@@ -32,7 +32,8 @@ from ..sources.http import FetchError, get_text
 from . import store
 
 COLUMNS = ("fetched_at", "symbol", "period", "end", "eps", "eps_low", "eps_high", "analysts",
-           "revenue", "up_30d", "down_30d", "up_7d", "down_7d")
+           "revenue", "up_30d", "down_30d", "up_7d", "down_7d",
+           "year_ago_eps", "eps_currency", "price", "price_currency", "price_time")
 # A day already recorded for this share of the universe is not fetched again.
 COMPLETE_SHARE = 0.8
 
@@ -42,7 +43,9 @@ def published_universe(base_url: str) -> list[str]:
     return sorted({row["ticker"] for row in json.loads(text).get("rows") or [] if row.get("ticker")})
 
 
-def rows_for(fetched_at: str, symbol: str, trend: Mapping[str, Any]) -> list[dict]:
+def rows_for(fetched_at: str, symbol: str, trend: Mapping[str, Any],
+             quote: Mapping[str, Any] | None = None) -> list[dict]:
+    quote = quote or {}
     out = []
     for period in estimates.PERIODS:
         row = trend.get(period) or {}
@@ -52,7 +55,10 @@ def rows_for(fetched_at: str, symbol: str, trend: Mapping[str, Any]) -> list[dic
                     "eps": row.get("eps"), "eps_low": row.get("low"), "eps_high": row.get("high"),
                     "analysts": row.get("analysts"), "revenue": row.get("revenue"),
                     "up_30d": row.get("up_30d"), "down_30d": row.get("down_30d"),
-                    "up_7d": row.get("up_7d"), "down_7d": row.get("down_7d")})
+                    "up_7d": row.get("up_7d"), "down_7d": row.get("down_7d"),
+                    "year_ago_eps": row.get("year_ago_eps"), "eps_currency": row.get("eps_currency"),
+                    "price": quote.get("price"), "price_currency": quote.get("currency"),
+                    "price_time": quote.get("time")})
     return out
 
 
@@ -92,8 +98,9 @@ def run(*, root=None, now: datetime | None = None, symbols: list[str] | None = N
             pass
 
     fetched_at = store.utc_stamp(now)
-    trends, failed = estimates.fetch_trends(symbols, use_cache=False)
-    rows = [row for symbol in sorted(trends) for row in rows_for(fetched_at, symbol, trends[symbol])]
+    quotes: dict[str, dict] = {}
+    trends, failed = estimates.fetch_trends(symbols, use_cache=False, quotes=quotes)
+    rows = [row for symbol in sorted(trends) for row in rows_for(fetched_at, symbol, trends[symbol], quotes.get(symbol))]
     # A second run the same day adds to the first: a company it could not
     # reach keeps the earlier run's estimates instead of losing them.
     fresh = {row["symbol"] for row in rows}
@@ -102,7 +109,7 @@ def run(*, root=None, now: datetime | None = None, symbols: list[str] | None = N
     companies = len({row["symbol"] for row in rows})
     record = {"session": today.isoformat(), "fetched_at": fetched_at, "universe": len(symbols),
               "companies": companies, "fetched": len(trends), "kept_from_earlier": len({r["symbol"] for r in kept}), "rows": len(rows), "failed": dict(list(failed.items())[:50]),
-              "failed_count": len(failed)}
+              "failed_count": len(failed), "priced": len(quotes)}
     if not rows:
         return {"status": "failed", "reason": "no estimates answered", **record}
     store.write_csv(path, rows, COLUMNS, compress=True)

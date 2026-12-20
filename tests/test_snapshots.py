@@ -260,7 +260,7 @@ def test_consensus_second_run_keeps_what_the_first_recorded(monkeypatch, tmp_pat
     from market_recap.snapshots import consensus
     trend = lambda eps: {"0y": {"eps": eps, "end": "2026-12-31"}}  # noqa: E731
     answers = [{"A": trend(1.0), "B": trend(2.0)}, {"B": trend(2.5), "C": trend(3.0)}]
-    monkeypatch.setattr(consensus.estimates, "fetch_trends", lambda symbols, use_cache=False: (answers.pop(0), {}))
+    monkeypatch.setattr(consensus.estimates, "fetch_trends", lambda symbols, use_cache=False, **_: (answers.pop(0), {}))
     now = datetime(2026, 10, 1, 23, 50, tzinfo=timezone.utc)                  # a Thursday evening in New York
     universe = ["A", "B", "C", "D", "E"]
     first = consensus.run(root=tmp_path, now=now, symbols=universe)
@@ -304,11 +304,49 @@ def test_consensus_snapshot_records_the_seven_day_revision_counts_and_reads_a_fi
     from market_recap.snapshots import consensus
     full = {"0y": {"eps": 1.0, "end": "2026-12-31", "up_30d": 10, "down_30d": 2, "up_7d": 26, "down_7d": 1}}
     bare = {"0y": {"eps": 2.0, "end": "2026-12-31"}}                               # no revision counts from Yahoo: blank, not zero
-    monkeypatch.setattr(consensus.estimates, "fetch_trends", lambda symbols, use_cache=False: ({"A": full, "B": bare}, {}))
+    monkeypatch.setattr(consensus.estimates, "fetch_trends", lambda symbols, use_cache=False, **_: ({"A": full, "B": bare}, {}))
     consensus.run(root=tmp_path, now=datetime(2026, 10, 1, 23, 50, tzinfo=timezone.utc), symbols=["A", "B"])
     path = next(tmp_path.rglob("*.csv.gz"))
     with gzip.open(path, "rt") as handle:
         rows = {r["symbol"]: r for r in csv.DictReader(handle)}
     assert (rows["A"]["up_7d"], rows["A"]["down_7d"], rows["A"]["up_30d"]) == ("26", "1", "10")
     assert rows["B"]["up_7d"] == "" and rows["B"]["down_7d"] == ""
-    assert consensus.COLUMNS[-2:] == ("up_7d", "down_7d")
+    assert consensus.COLUMNS.index("down_7d") == consensus.COLUMNS.index("up_7d") + 1
+
+
+def test_consensus_snapshot_records_the_price_currency_and_year_ago_eps_beside_the_estimates(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    import csv
+    import gzip
+    from market_recap.snapshots import consensus
+    trends = {"PDD": {"0y": {"eps": 71.9, "end": "2026-12-31", "year_ago_eps": 72.4, "eps_currency": "CNY"}},
+              "B": {"0y": {"eps": 2.0, "end": "2026-12-31"}}}
+
+    def fetch(symbols, use_cache=False, quotes=None):
+        quotes["PDD"] = {"price": 87.51, "currency": "USD", "time": "2026-12-18T21:00:01+00:00"}   # B: no price answered
+        return trends, {}
+
+    monkeypatch.setattr(consensus.estimates, "fetch_trends", fetch)
+    result = consensus.run(root=tmp_path, now=datetime(2026, 12, 21, 23, 50, tzinfo=timezone.utc), symbols=["PDD", "B"])
+    assert result["priced"] == 1
+    with gzip.open(next(tmp_path.rglob("*.csv.gz")), "rt") as handle:
+        rows = {r["symbol"]: r for r in csv.DictReader(handle)}
+    pdd = rows["PDD"]
+    assert (pdd["price"], pdd["price_currency"], pdd["eps_currency"], pdd["year_ago_eps"]) == ("87.51", "USD", "CNY", "72.4")
+    assert pdd["price_time"] == "2026-12-18T21:00:01+00:00"
+    assert rows["B"]["price"] == "" and rows["B"]["eps_currency"] == ""            # unknown stays blank, not zero
+
+
+def test_quote_and_earnings_currency_are_read_from_the_same_answer():
+    from market_recap.sources import estimates
+    payload = {"quoteSummary": {"result": [{
+        "price": {"regularMarketPrice": {"raw": 87.51}, "regularMarketTime": 1797627601, "currency": "USD"},
+        "earningsTrend": {"trend": [{"period": "0y", "endDate": "2026-12-31",
+                                     "earningsEstimate": {"avg": {"raw": 71.9}, "yearAgoEps": {"raw": 72.38},
+                                                          "earningsCurrency": "CNY"}}]}}]}}
+    assert estimates.parse_quote(payload) == {"price": 87.51, "currency": "USD", "time": "2026-12-18T21:00:01+00:00"}
+    trend = estimates.parse_trend(payload)["0y"]
+    assert (trend["eps"], trend["year_ago_eps"], trend["eps_currency"]) == (71.9, 72.38, "CNY")
+    assert estimates.parse_quote({"quoteSummary": {"result": [{"price": {"regularMarketPrice": {"raw": 0}}}]}}) is None
+    assert estimates.parse_quote({"quoteSummary": {"result": []}}) is None
+    assert "price" in estimates.MODULES and "earningsTrend" in estimates.MODULES
