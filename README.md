@@ -307,6 +307,7 @@ Every one of these is free and requires no account.
 | **PCPartPicker** UK price trends (`uk.pcpartpicker.com/trends/price/{memory,cpu}/`) | THEMES: retail memory-kit and CPU prices | Read from the chart images' pixels (the page has no numbers); only ratios are reported, with the source linked. Its Cloudflare refuses cloud servers (HTTP 403) and is not worked around: the nightly build reads the committed ratios in data/feeds/pcpartpicker.json and does not ask the site. scripts/refresh_pcpartpicker.py refreshes that file from a home connection |
 | **DART** (FSS electronic disclosure, public search `dsab007/detailSearch.ax`) | THEMES and AI CHAIN: Samsung Electronics and SK hynix results dates (the preliminary results first) | Their "영업(잠정)실적" fair disclosures, corrections dropped; no key needed |
 | **Korea MOTIE** monthly trade release (`motir.go.kr`, PDF attachment) | THEMES: 1st-of-month semiconductor and total exports | Read with `pdftotext` (poppler, installed by the workflow); the site is slow, so only the last 13 releases are read, each cached once |
+| **SEC** filing XBRL archives, EPS by share class | VALUATION, FINANCIALS: diluted EPS of V, BRK-B, HSY, STZ, KKR, ARES and ERIE | These filers tag EPS on the share-class axis, which company facts leaves out. `sources/class_eps.py` names each one's listed class and tag; what was filed to 2026-12-22 is committed in `data/reference/sec_class_eps.json` (`scripts/seed_class_eps.py`), and a build reads only newer filings |
 | **SEC EDGAR** earnings releases (8-K Item 2.02, Exhibit 99.1) | THEMES: NVIDIA Data Center revenue and outlook; capex guidance quoted from the releases | Segment revenue is not in XBRL company facts; matched text is quoted as written. Older submissions pages are read when a heavy filer's recent block (one year for the big banks) holds fewer than eight earnings releases; TSMC and ASML results come from their 6-K filings |
 | **EIA** weekly history pages (`eia.gov/dnav/pet/hist`, `/dnav/ng/hist`) | THEMES: weekly crude, gasoline, distillate and gas inventories, refinery utilization, crude production | Keyless HTML tables, petroleum back to 1982, gas storage to 2010; current vintage. The 5-year average is the same week of the five years before |
 | **Yahoo** front-month futures (CL, BZ, NG, RB, HO) | THEMES: oil, gas and the 3-2-1 crack | Cached apart from the members' prices |
@@ -1013,7 +1014,7 @@ Tools, client setup and the rule that a panel and its adapter change together
   tag no complete count at all and have no market cap rather than a guessed one.
 - A trailing P/E is ranked against its own history only with two years (504
   sessions) of positive TTM earnings. A company short of that, or with no EPS
-  in the SEC data (V, BRK-B), still has its forward P/E and filed EPS drawn:
+  in the SEC data, still has its forward P/E and filed EPS drawn:
   `valuation/<SYM>.json` is then written with the trailing part empty and
   `history_gap` giving the reason.
 - The P/E history is point in time. Each quarter's TTM EPS is built only from

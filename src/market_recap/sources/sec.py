@@ -30,7 +30,7 @@ import pandas as pd
 
 from .. import cache
 from ..config import SEC_USER_AGENT
-from . import xbrl_instance
+from . import class_eps, xbrl_instance
 from .http import FetchError
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -536,6 +536,23 @@ def _merge(newer: dict, older: dict) -> dict:
     return merged
 
 
+# A reorganised filer whose predecessor cannot be found as below: the new
+# registrant already has a 10-K of its own, so nothing says older ones are
+# missing, and BlackRock's old registrant was renamed. {CIK: (predecessor, the
+# date from which the predecessor's filings are no longer the group's)}.
+PREDECESSORS = {
+    2012383: (1364742, "2024-10-01"),  # BlackRock, Inc.; the old one is now BlackRock Finance, a subsidiary
+}
+
+
+def _filed_before(facts: dict, day: str) -> dict:
+    """``facts`` without the us-gaap rows filed on or after ``day``."""
+    gaap = {tag: {**concept, "units": {u: [r for r in rows if (r.get("filed") or "") < day]
+                                       for u, rows in concept.get("units", {}).items()}}
+            for tag, concept in facts.get("facts", {}).get("us-gaap", {}).items()}
+    return {**facts, "facts": {**facts.get("facts", {}), "us-gaap": gaap}}
+
+
 def fetch_filer_facts(cik: int, *, use_cache: bool = True) -> tuple[dict, list[int]]:
     """Company facts for a filer, followed back to its predecessor if needed.
 
@@ -545,6 +562,9 @@ def fetch_filer_facts(cik: int, *, use_cache: bool = True) -> tuple[dict, list[i
     """
     facts = fetch_company_facts(cik, use_cache=use_cache)
     sources = [cik]
+    if cik in PREDECESSORS:
+        older, until = PREDECESSORS[cik]
+        return _merge(facts, _filed_before(fetch_company_facts(older, use_cache=use_cache), until)), sources + [older]
     if _has_annual_facts(facts):
         return facts, sources
     name = str(facts.get("entityName") or "").strip().lower()
@@ -640,6 +660,19 @@ def _annual_rows(facts: dict, item: LineItem):
             yield priority, tag, end, value, filed
 
 
+def _restates_every_period(rows_by_series: dict, last_old: str, first_new: str, ratio: float) -> bool:
+    """Whether every period both filings carry moved by ``ratio``, as in a split.
+    KKR's 2024 10-K restated 2022 from -1.21 to -0.79 under a new insurance
+    standard, close to 3:2, and 2021 from 7.31 to 7.42. Asked only of per-class
+    EPS (class_eps), which has no share count beside it to say otherwise."""
+    for rows in rows_by_series.values():
+        by_filed = {r["filed"]: r["val"] for r in rows}
+        before, after = by_filed.get(last_old), by_filed.get(first_new)
+        if before and after and abs(after / before / ratio - 1) > PER_SHARE_TOLERANCE:
+            return False
+    return True
+
+
 def share_splits(facts: dict) -> list[tuple[str, float]]:
     """Splits, read from restated share counts only.
 
@@ -656,8 +689,11 @@ def share_splits(facts: dict) -> list[tuple[str, float]]:
     events = _split_events(restatements(ITEMS_BY_KEY["shares"]), tolerance=SHARE_COUNT_TOLERANCE)
     # EPS fills in only the restating filings the share counts do not cover,
     # read in share-count terms (EPS shrinks by the ratio a count grows by).
-    per_share = _split_events(restatements(ITEMS_BY_KEY["eps_diluted"]), tolerance=PER_SHARE_TOLERANCE)
+    eps = restatements(ITEMS_BY_KEY["eps_diluted"])
+    per_share = _split_events(eps, tolerance=PER_SHARE_TOLERANCE)
     for first_new, (last_old, ratio) in per_share.items():
+        if facts.get("class_eps") and not _restates_every_period(eps, last_old, first_new, ratio):
+            continue
         events.setdefault(first_new, (last_old, 1 / ratio))
     return list(events.values())
 
@@ -1561,8 +1597,9 @@ def _code_version() -> str:
     from ..compute import capex, credit
 
     digest = hashlib.sha256()
-    for path in (__file__, xbrl_instance.__file__, capex.__file__, credit.__file__):
-        digest.update(Path(path).read_bytes())
+    for path in (__file__, xbrl_instance.__file__, capex.__file__, credit.__file__,
+                 class_eps.__file__, class_eps.SEED):
+        digest.update(Path(path).read_bytes() if Path(path).exists() else b"")
     return digest.hexdigest()[:16]
 
 
@@ -1635,6 +1672,7 @@ def _filer(cik: int, use_cache: bool) -> Filer:
 
 def _parse_filer(cik: int, use_cache: bool) -> Filer:
     facts, ciks = fetch_filer_facts(cik, use_cache=use_cache)
+    facts = class_eps.add(cik, facts)
     # A period with neither revenue nor net income is not a set of statements:
     # an IFRS filer's few stray US-GAAP tags would otherwise pass as ten
     # empty fiscal years.
