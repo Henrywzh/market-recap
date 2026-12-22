@@ -7,7 +7,10 @@
 # below starts two to three hours late, so it is only the fallback: it skips
 # itself when a current evening edition has passed and is actually published.
 #
-# Manual runs take a `mode` (scheduled runs and the Worker's dispatches pass
+# At 09:00 New York the Worker also starts a panels run of POSITIONING alone, for
+# the index gamma levels recorded before the open (snapshots.yml).
+#
+# Manual runs take a `mode` (scheduled runs and the Worker's two editions pass
 # none, so they are "full", exactly as before):
 #   full    fetch and rebuild everything, then test, build, smoke test, deploy.
 #   site    skip the refresh: restore the artifacts of the last published build

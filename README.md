@@ -381,7 +381,7 @@ run's minutes, rounded up per job; the workflow is one job):
 
 | `mode` | What runs |
 |---|---|
-| `full` (default; scheduled runs and the Worker's dispatches) | Everything: fetch, `--strict` build, test, site, smoke test, deploy. |
+| `full` (default; scheduled runs and the Worker's two editions) | Everything: fetch, `--strict` build, test, site, smoke test, deploy. |
 | `site` | No refresh. Restores the last published `artifacts/`, then test, site, smoke test, deploy. For a change to `web/` or `functions/`. |
 | `panels` | Restores the same artifacts, runs `refresh --strict --keep-cache --panels <panels>` (the `panels` input, space-separated) on top, merges the manifest, then the same test, site, smoke test, deploy. |
 
@@ -416,7 +416,9 @@ ones that are 16:20 and 18:35 in New York.
 
 The same Worker starts the index gamma snapshot (`snapshots.yml`, kind
 `gamma`) at 07:40 New York, before the open, and again at 08:40, which records
-only if the first run failed or OCC had not posted the new open interest.
+only if the first run failed or OCC had not posted the new open interest. At
+09:00 it starts a `panels` refresh of POSITIONING alone, so the page shows the
+day's levels before the open; the rest of the page stays the last build's.
 
 The Worker needs one secret: a fine-grained GitHub token for this repository
 only, with Actions read and write, set with

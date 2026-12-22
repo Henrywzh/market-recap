@@ -42,3 +42,9 @@ def test_a_monitor_not_rebuilt_keeps_the_stamp_of_the_build_it_came_from():
     # A rebuilt monitor carries this run's stamp, so no separate one is kept.
     rebuilt = merge_manifest.merge(again, {"generated_at": "t3", "panels": ["monitor"], "skipped_panels": [], "errors": {}})
     assert "monitor_generated_at" not in rebuilt
+
+
+def test_a_panel_rebuild_keeps_the_edition_of_the_build_it_came_from():
+    previous = {"edition": "close", "panels": ["positioning"], "skipped_panels": [], "errors": {}}
+    merged = merge_manifest.merge(previous, {"edition": "evening", "panels": ["positioning"], "skipped_panels": [], "errors": {}})
+    assert merged["edition"] == "close"

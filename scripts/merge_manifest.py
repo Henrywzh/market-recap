@@ -55,6 +55,9 @@ def merge(previous: dict, new: dict) -> dict:
         stamp = previous.get("monitor_generated_at") or previous.get("generated_at")
         if "monitor" in panels and stamp:
             merged["monitor_generated_at"] = stamp
+    # Rebuilding one panel does not turn a close edition into an evening one.
+    if "edition" in previous:
+        merged["edition"] = previous["edition"]
     # The sources, timings and indices above are this run's; say so.
     merged["partial_refresh"] = {"rebuilt": rebuilt, "previous_generated_at": previous.get("generated_at")}
     return merged

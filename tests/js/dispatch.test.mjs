@@ -48,3 +48,12 @@ test('the gamma snapshot is dispatched at 07:40 and 08:40 in New York, before th
   assert.equal(call[0], 'https://api.github.com/repos/o/r/actions/workflows/snapshots.yml/dispatches');
   assert.deepEqual(call[1], { ref: 'main', inputs: { kind: 'gamma' } });
 });
+
+test('POSITIONING is rebuilt at 09:00 in New York, after the gamma snapshot', () => {
+  const inputs = (iso) => jobAt(at(iso))?.inputs ?? null;
+  const rebuild = { deploy: 'true', mode: 'panels', panels: 'positioning' };
+  assert.deepEqual(inputs('2026-10-08T13:00:00Z'), rebuild);   // EDT
+  assert.equal(inputs('2026-10-08T14:00:00Z'), null);
+  assert.deepEqual(inputs('2026-12-08T14:00:00Z'), rebuild);   // EST
+  assert.equal(inputs('2026-12-08T13:00:00Z'), null);
+});
