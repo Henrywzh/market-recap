@@ -1011,6 +1011,11 @@ Tools, client setup and the rule that a panel and its adapter change together
   company's SPY weight, by company rather than listing; a count more than 2.5x
   off is listed on the tab. Berkshire, Visa and a few other multi-class filers
   tag no complete count at all and have no market cap rather than a guessed one.
+- A trailing P/E is ranked against its own history only with two years (504
+  sessions) of positive TTM earnings. A company short of that, or with no EPS
+  in the SEC data (V, BRK-B), still has its forward P/E and filed EPS drawn:
+  `valuation/<SYM>.json` is then written with the trailing part empty and
+  `history_gap` giving the reason.
 - The P/E history is point in time. Each quarter's TTM EPS is built only from
   filings made by the day that quarter was first reported, and applies from
   the next session; every part is put on today's share basis by the splits

@@ -142,7 +142,7 @@ function scatter(node, rows, xMetric, yMetric) {
 
 async function loadHistory(symbol) {
   const response = await fetch(`${HISTORY_BASE}/${symbol}.json`, { cache: 'no-cache' });
-  if (!response.ok) throw new Error(`${symbol} has no P/E history in this build (a loss, too little history, or no EPS filed)`);
+  if (!response.ok) throw new Error(`${symbol} has neither a P/E history nor a forward P/E in this build`);
   return response.json();
 }
 
@@ -473,6 +473,15 @@ function fiscalForwardChart(node, fiscal) {
   }));
 }
 
+// Why a company has no trailing P/E history to rank; '' when it has one.
+export function historyGap(history) {
+  const g = history.history_gap;
+  if (!g) return '';
+  return g.reason === 'no_eps'
+    ? 'none: no usable EPS in the SEC data read here'
+    : `too short to rank: ${g.sessions} sessions with positive earnings, ${g.min_sessions} needed`;
+}
+
 function historyTable(history, view) {
   const s = view.stats;
   const latest = history.eps?.[history.eps.length - 1];
@@ -489,7 +498,7 @@ function historyTable(history, view) {
       + (fwd.dates.length > 1 ? ` · recorded since ${fwd.dates[0]}` : ' · history recorded from today'),
   ]] : [];
   const fiscalRows = history.fiscal_forward ? FF.tableRows(history.fiscal_forward) : [];
-  const rows = [
+  const rows = !s ? [...forwardRows, ...fiscalRows, ['Trailing P/E against its own history', historyGap(history), true]] : [
     ...forwardRows,
     ...fiscalRows,
     ['Earnings basis', (BASIS_NAMES[view.basis] || 'REPORTED').toLowerCase()],
@@ -568,8 +577,9 @@ function mainTable(rows, metrics, data, sort, onSort, onPick, peers = rows) {
 // The company's earnings and forward multiple: TTM EPS by filing date with its
 // year-over-year growth, Yahoo's own forward P/E history, the statistics table
 // and the method, folded. The trailing P/E band, with its operating/reported
-// switch, is drawn by valuation-block above it. Returns a one-line status; throws
-// when the company has no P/E history in this build.
+// switch, is drawn by valuation-block above it. A company whose trailing P/E is too
+// short to rank keeps its EPS and forward P/E, and the table says why the rest is
+// missing. Returns a one-line status; throws when the build has neither.
 export async function renderEarningsForward(host, symbol, data) {
   const history = await loadHistory(symbol);
   // The leading basis (operating unless the company has no operating history);
@@ -584,8 +594,8 @@ export async function renderEarningsForward(host, symbol, data) {
     el('div', { class: 'grid two' }, [
       el('div', {}, [
         el('div', { class: 'card-title', text: 'TTM EPS BY FILING DATE' }),
-        epsNode,
-        el('div', { class: 'field-note', text: `Bars: year-over-year growth of TTM EPS, ${leadingName} basis, against the TTM EPS in force a year earlier. `
+        history.eps.length ? epsNode : el('div', { class: 'gap', text: 'No usable EPS in the SEC data read here.' }),
+        el('div', { class: 'field-note', text: !history.eps.length ? '' : `Bars: year-over-year growth of TTM EPS, ${leadingName} basis, against the TTM EPS in force a year earlier. `
           + 'A gap where either is a loss or missing.' }),
       ]),
       el('div', {}, fiscal === undefined ? [] : [
@@ -620,9 +630,10 @@ export async function renderEarningsForward(host, symbol, data) {
       + `Compare a point with the same month a year earlier, or with the fiscal year ends, which are always twelve months ahead. `
       + `That chart's axis stops at ${FF.AXIS_CAP_FACTOR}x the 75th percentile when near-zero earnings send the multiple into the hundreds; the table keeps the true figure.` })]),
   );
-  epsChart(epsNode, history);
+  if (history.eps.length) epsChart(epsNode, history);
   if (fiscal) fiscalForwardChart(fiscalNode, fiscal);
   const row = data.rows.find((r) => r.ticker === symbol);
+  if (!history.dates.length) return `${row?.name || symbol} · forward P/E; trailing P/E history ${historyGap(history).split(':')[0]}`;
   return `${row?.name || symbol} · weekly, ${history.dates[0]} → ${history.dates[history.dates.length - 1]}`;
 }
 

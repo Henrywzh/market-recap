@@ -281,6 +281,35 @@ def test_the_ticker_artifact_carries_the_yahoo_series_beside_the_recorded_ntm_on
     assert carried["year_ago"]["date"] == "2025-08-31" and carried["annual"][-1]["pe"] == 15.85
 
 
+def test_a_company_too_young_to_rank_still_gets_its_forward_pe(monkeypatch, tmp_path):
+    """SNDK: spun off in 2025, losses until 2026. The two-year floor is about the percentile only."""
+    import types
+
+    import pandas as pd
+
+    from market_recap.compute import baskets
+    from market_recap.sources import sec
+    from test_valuation import _annual_bank_facts
+
+    monkeypatch.setattr(panel, "VALUATION_ARTIFACT_DIR", tmp_path)
+    fiscal = V.fiscal_forward(_found(monthly=[("2026-08-31", 15.87)]))
+    prices = pd.Series(30.0, index=pd.bdate_range("2024-01-02", "2028-12-29"))
+    filed = types.SimpleNamespace(eps_history=sec.eps_history(_annual_bank_facts()))
+    assert panel._history("YNG", filed, prices, None, "Financials", None, fiscal) is None        # nothing to rank
+    young = json.loads((tmp_path / "YNG.json").read_text())
+    assert young["fiscal_forward"]["latest"]["pe"] == 15.87 and young["stats"] is None and young["eps"]
+    gap = young["history_gap"]
+    assert gap["reason"] == "too_short" and 0 < gap["sessions"] < gap["min_sessions"] == V.MIN_HISTORY_SESSIONS
+    # Dual-class filers have no EPS in the company facts at all.
+    assert panel._history("DUAL", types.SimpleNamespace(eps_history=()), prices, None, None, None, fiscal) is None
+    assert json.loads((tmp_path / "DUAL.json").read_text())["history_gap"]["reason"] == "no_eps"
+    # Neither a history nor a forward P/E: no file.
+    assert panel._history("NONE", filed, prices, None, "Financials", None, None) is None
+    assert not (tmp_path / "NONE.json").exists()
+    # The baskets of names leave such a company out, as when it had no file.
+    assert baskets.frames({"YNG": young})[0].empty
+
+
 def test_an_artifact_without_a_yahoo_history_says_so_with_null(monkeypatch, tmp_path):
     assert _artifact(monkeypatch, tmp_path, None)["fiscal_forward"] is None
 

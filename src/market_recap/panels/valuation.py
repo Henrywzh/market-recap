@@ -143,11 +143,40 @@ def _computed_fiscal(symbol: str, prices: pd.Series | None, splits, recorded: di
     return V.computed_forward_points(V.fiscal_year_eps(days), price_on), None
 
 
+def _eps_records(reported_steps, operating: list[dict], first: str = "") -> list[dict]:
+    """Each quarter's TTM EPS both ways, and what the operating figure took out."""
+    by_filed = {s["filed"]: s for s in operating}
+    return [
+        {"filed": filed, "period_end": end, "reported": clean_float(eps, 4),
+         "operating": clean_float(by_filed.get(filed, {}).get("eps"), 4),
+         "removed": clean_float(by_filed.get(filed, {}).get("removed"), 4),
+         "tax_rate": clean_float(by_filed.get(filed, {}).get("tax_rate"), 3)}
+        for filed, end, eps in reported_steps if filed >= first
+    ]
+
+
+def _forward_only(symbol: str, forward: dict | None, fiscal: dict | None, *, sessions: int = 0,
+                  basis: str = V.REPORTED, eps: list[dict] | None = None) -> None:
+    """The ticker's artifact when its trailing P/E has too little history to rank:
+    the forward P/E does not depend on that history, so it is written with the
+    trailing part empty and ``history_gap`` saying why. Nothing without a forward P/E."""
+    if not forward and not fiscal:
+        return
+    write_json(VALUATION_ARTIFACT_DIR / f"{symbol}.json", {
+        "ticker": symbol, "dates": [], "basis": basis, "label": V.BASIS_LABELS[basis], "pe": [], "stats": None, "alternate": None,
+        "history_gap": {"reason": "too_short" if eps else "no_eps", "sessions": sessions, "min_sessions": V.MIN_HISTORY_SESSIONS},
+        "forward": forward, "fiscal_forward": fiscal,
+        "ptbv": None, "ptbv_stats": None, "close": [], "ey": [], "eps": eps or [],
+    })
+
+
 def _history(symbol: str, data: sec.Filer, prices: pd.Series | None, splits,
              sector: str | None, forward: dict | None = None, fiscal: dict | None = None) -> dict | None:
     """P/E against its own ten years, on the operating basis and as reported;
-    writes the ticker's chart artifact. Returns {basis, <basis>: stats, ...}."""
+    writes the ticker's chart artifact. Returns {basis, <basis>: stats, ...}, or
+    None with too little history to rank (the artifact then has the forward P/E only)."""
     if prices is None or not data.eps_history:
+        _forward_only(symbol, forward, fiscal)
         return None
     reported_steps = V.eps_steps(data.eps_history, splits)
     basis = V.operating_basis(data.eps_history, sector)
@@ -155,6 +184,9 @@ def _history(symbol: str, data: sec.Filer, prices: pd.Series | None, splits,
     series = {V.REPORTED: V.pe_series(prices, reported_steps), basis: V.pe_series(prices, V.as_steps(operating))}
     stats = {key: V.pe_stats(pe) if not pe.empty else None for key, pe in series.items()}
     if stats[V.REPORTED] is None and stats[basis] is None:
+        sessions = {key: int(pe.iloc[-V.HISTORY_SESSIONS:].notna().sum()) for key, pe in series.items()}
+        _forward_only(symbol, forward, fiscal, sessions=max(sessions.values()), basis=basis if operating else V.REPORTED,
+                      eps=_eps_records(reported_steps, operating))
         return None
     # The operating basis leads unless it has too little history to rank.
     lead = basis if stats[basis] is not None else V.REPORTED
@@ -163,7 +195,6 @@ def _history(symbol: str, data: sec.Filer, prices: pd.Series | None, splits,
     # P / tangible book on the same footing: the balance sheet as filed that day.
     ptbv = V.ptbv_series(prices, V.tbv_steps(data.eps_history, splits))
     ptbv_stats = V.pe_stats(ptbv) if not ptbv.empty else None
-    by_filed = {s["filed"]: s for s in operating}
     # The close and the earnings yield (lead basis, losses included) on the same
     # weeks, so a basket of names can be totalled later (compute.baskets).
     closes = prices.dropna()
@@ -193,14 +224,7 @@ def _history(symbol: str, data: sec.Filer, prices: pd.Series | None, splits,
         "ptbv_stats": _stats_json(ptbv_stats) if ptbv_stats else None,
         "close": [clean_float(v, 4) for v in closes.reindex(dates).to_numpy()],
         "ey": [clean_float(v, 3) for v in earnings_yield.to_numpy()],
-        # Each quarter's TTM EPS both ways, and what the operating figure took out.
-        "eps": [
-            {"filed": filed, "period_end": end, "reported": clean_float(eps, 4),
-             "operating": clean_float(by_filed.get(filed, {}).get("eps"), 4),
-             "removed": clean_float(by_filed.get(filed, {}).get("removed"), 4),
-             "tax_rate": clean_float(by_filed.get(filed, {}).get("tax_rate"), 3)}
-            for filed, end, eps in reported_steps if filed >= first
-        ],
+        "eps": _eps_records(reported_steps, operating, first),
     })
     return {"basis": lead, **stats, "ptbv": ptbv_stats}
 
@@ -567,6 +591,7 @@ def build(ctx, *, use_cache: bool = True) -> dict:
     today = pd.Timestamp(ctx.as_of)
     recorded = snapshot_store.consensus_history((today - pd.Timedelta(days=V.HISTORY_SESSIONS * 7 // 5)).date(), today.date())
     rows, skipped = [], {}
+    forward_only: set[str] = set()      # no trailing P/E history to rank, but a forward P/E to draw
     # Market cap and TTM earnings through time, one listing per company: a
     # second share class carries the whole company's cap again.
     caps, companies = {}, set()
@@ -600,6 +625,8 @@ def build(ctx, *, use_cache: bool = True) -> dict:
         if fiscal:
             fiscal_by_symbol[symbol] = fiscal
         history = _history(symbol, data, ctx.prices.get(symbol), symbol_splits, sector, forward, fiscal)
+        if history is None and (forward or fiscal):
+            forward_only.add(symbol)
         fallback_cap = estimates.market_cap(symbol) if not data.trailing["shares"] and price is not None else None
         row = _row(symbol, meta.get(symbol, {}), data, price, indices.get(symbol, []), ctx.splits, history, ntm, fallback_cap,
                    V.fiscal_path(trends.get(symbol), ntm), fiscal)
@@ -626,7 +653,7 @@ def build(ctx, *, use_cache: bool = True) -> dict:
 
     primary = ctx.members[ctx.primary.key].drop_duplicates("yahoo_symbol").set_index("yahoo_symbol")["weight"]
     check = _weight_check([r for r in rows if ctx.primary.key in r["indices"]], primary.to_dict())
-    prune_stale(VALUATION_ARTIFACT_DIR, (r["ticker"] for r in rows if r["pe_history"]))
+    prune_stale(VALUATION_ARTIFACT_DIR, [*(r["ticker"] for r in rows if r["pe_history"]), *forward_only])
     without_cap = sorted(r["ticker"] for r in rows if r["market_cap"] is None)
     disagree = sorted(
         r["ticker"] for r in rows
@@ -677,6 +704,7 @@ def build(ctx, *, use_cache: bool = True) -> dict:
         "without_market_cap": without_cap,
         "pe_history": {
             "companies": sum(1 for r in rows if r["pe_history"]),
+            "forward_only": sorted(forward_only),
             "window_sessions": V.HISTORY_SESSIONS,
             "min_sessions": V.MIN_HISTORY_SESSIONS,
             "agreement_tolerance": PE_AGREEMENT_TOLERANCE,

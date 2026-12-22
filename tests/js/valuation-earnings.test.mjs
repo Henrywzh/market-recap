@@ -2,7 +2,7 @@
 // VALUATION block's operating/reported switch on the trailing P/E band.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { epsGrowth } from '../../web/js/tabs/valuation.js';
+import { epsGrowth, historyGap } from '../../web/js/tabs/valuation.js';
 import { companyValuation } from '../../web/js/tabs/ticker.js';
 
 class FakeNode {
@@ -107,4 +107,11 @@ test('a company with one basis, and every other block, keeps the plain title', a
     assert.match(text, /TRAILING P\/E · 36\.5× · 62nd OF ITS OWN TEN YEARS/);
     assert.doesNotMatch(text, /TRAILING P\/E · OPERATING/);
   });
+});
+
+test('a company with no trailing history to rank says why', () => {
+  assert.equal(historyGap({ stats: {} }), '');
+  assert.equal(historyGap({ history_gap: { reason: 'too_short', sessions: 162, min_sessions: 504 } }),
+    'too short to rank: 162 sessions with positive earnings, 504 needed');
+  assert.match(historyGap({ history_gap: { reason: 'no_eps', sessions: 0, min_sessions: 504 } }), /no usable EPS/);
 });
