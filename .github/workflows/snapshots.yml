@@ -30,8 +30,10 @@ on:
     # trailing P/E), the same evening: the only way they get a history.
     - cron: "57 23 * * 1-5"
     # Index gamma levels for the coming open, from OCC's overnight open
-    # interest: 04:40 / 07:40 New York in winter. The second run records the
-    # day only if the first found OCC's file unchanged from the previous day.
+    # interest. The Cloudflare Worker (workers/dispatch) starts these on time at
+    # 07:40 and 08:40 New York; this schedule runs hours late (14:23 New York on
+    # 2026-12-21), so it is only the fallback. Whichever comes later skips a day
+    # already recorded, unless OCC's file had not changed from the previous day.
     - cron: "40 9,12 * * 1-5"
   workflow_dispatch:
     inputs:

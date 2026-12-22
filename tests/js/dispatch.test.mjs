@@ -1,9 +1,10 @@
 // The cron Worker that starts the refresh on time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editionAt, dispatch } from '../../workers/dispatch/src/index.js';
+import { jobAt, dispatch } from '../../workers/dispatch/src/index.js';
 
 const at = (iso) => Date.parse(iso);
+const editionAt = (ms) => jobAt(ms)?.inputs.edition ?? null;
 
 test('each cron firing stands for an edition only at 16:20 or 18:35 in New York', () => {
   // Summer (EDT, UTC-4): 20:20 and 22:35 UTC.
@@ -18,10 +19,10 @@ test('each cron firing stands for an edition only at 16:20 or 18:35 in New York'
 });
 
 test('a dispatch names the edition, retries a server error and stops at a refusal', async () => {
-  const env = { REPO: 'o/r', WORKFLOW: 'refresh.yml', GITHUB_TOKEN: 't' };
+  const env = { REPO: 'o/r', GITHUB_TOKEN: 't' };
   const calls = [];
   const answers = [503, 204];
-  const ok = await dispatch(env, 'close', async (url, init) => {
+  const ok = await dispatch(env, jobAt(at('2026-12-08T21:20:00Z')), async (url, init) => {
     calls.push([url, JSON.parse(init.body)]);
     return new Response(null, { status: answers.shift() });
   });
@@ -30,7 +31,20 @@ test('a dispatch names the edition, retries a server error and stops at a refusa
   assert.equal(calls[0][0], 'https://api.github.com/repos/o/r/actions/workflows/refresh.yml/dispatches');
   assert.deepEqual(calls[0][1], { ref: 'main', inputs: { deploy: 'true', edition: 'close' } });
   let tries = 0;
-  const refused = await dispatch(env, 'evening', async () => { tries += 1; return new Response('Bad credentials', { status: 401 }); });
+  const refused = await dispatch(env, jobAt(at('2026-12-08T23:35:00Z')), async () => { tries += 1; return new Response('Bad credentials', { status: 401 }); });
   assert.equal(refused.status, 401);
   assert.equal(tries, 1);
+});
+
+test('the gamma snapshot is dispatched at 07:40 and 08:40 in New York, before the open, all year', async () => {
+  const fired = (day) => ['11:40', '12:40', '13:40'].map((t) => jobAt(at(`${day}T${t}:00Z`))?.inputs.kind ?? null);
+  assert.deepEqual(fired('2026-10-08'), ['gamma', 'gamma', null]);   // EDT
+  assert.deepEqual(fired('2026-12-08'), [null, 'gamma', 'gamma']);   // EST
+  let call;
+  await dispatch({ REPO: 'o/r', GITHUB_TOKEN: 't' }, jobAt(at('2026-12-08T12:40:00Z')), async (url, init) => {
+    call = [url, JSON.parse(init.body)];
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(call[0], 'https://api.github.com/repos/o/r/actions/workflows/snapshots.yml/dispatches');
+  assert.deepEqual(call[1], { ref: 'main', inputs: { kind: 'gamma' } });
 });

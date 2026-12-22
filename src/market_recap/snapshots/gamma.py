@@ -16,7 +16,9 @@ A model on an assumption (dealers long calls, short puts) with a skew-free
 volatility proxy: see compute.gamma. A second run for a date already recorded
 is skipped, unless an index's OCC file was byte-identical to the one the
 previous session's record used: OCC had not posted the new open interest yet,
-so a later run records it again.
+so a later run records it again. A weekday run after the close is skipped: the
+next session's open interest is only posted overnight, so it would record the
+wrong day's.
 """
 
 from __future__ import annotations
@@ -101,6 +103,8 @@ def run(*, root=None, now: datetime | None = None, force: bool = False) -> dict:
     local = now.astimezone(store.NEW_YORK)
     if local.weekday() >= 5 and not force:
         return {"status": "skipped", "reason": f"{local:%a} is not a weekday"}
+    if is_session(local.date()) and local.time() >= store.parse_clock("16:00") and not force:
+        return {"status": "skipped", "reason": "after the close: OCC posts the next session's open interest overnight"}
     evaluation, prior = sessions_around(local)
     evaluate_at = datetime.combine(evaluation, store.parse_clock("09:30"), tzinfo=store.NEW_YORK)
     folder = store.day_dir(store.root_dir(root), "gamma", evaluate_at)

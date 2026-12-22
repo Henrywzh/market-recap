@@ -414,6 +414,10 @@ dry run or an old published session does not suppress the fallback. The Worker f
 daylight-saving candidates (20:20/21:20 and 22:35/23:35 UTC) and keeps the
 ones that are 16:20 and 18:35 in New York.
 
+The same Worker starts the index gamma snapshot (`snapshots.yml`, kind
+`gamma`) at 07:40 New York, before the open, and again at 08:40, which records
+only if the first run failed or OCC had not posted the new open interest.
+
 The Worker needs one secret: a fine-grained GitHub token for this repository
 only, with Actions read and write, set with
 `cd workers/dispatch && ../../node_modules/.bin/wrangler secret put GITHUB_TOKEN`.

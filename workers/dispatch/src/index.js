@@ -1,8 +1,12 @@
 // Dispatches the refresh workflow's two editions a weekday: "close" at 16:20
 // New York (Yahoo's closes have settled by 16:15; the recap is up about half an
-// hour after the bell) and "evening" at 18:35. No routes, no fetch handler.
+// hour after the bell) and "evening" at 18:35. Before the open it dispatches the
+// index gamma snapshot, at 07:40 and again at 08:40 (the second records only if
+// the first failed or found OCC's file not yet updated). No routes, no fetch handler.
 
-const EDITIONS = { '16:20': 'close', '18:35': 'evening' };
+const refresh = (edition) => ({ workflow: 'refresh.yml', inputs: { deploy: 'true', edition } });
+const gamma = { workflow: 'snapshots.yml', inputs: { kind: 'gamma' } };
+const JOBS = { '07:40': gamma, '08:40': gamma, '16:20': refresh('close'), '18:35': refresh('evening') };
 
 // New York wall-clock time of an instant, "HH:MM".
 export function newYorkClock(ms) {
@@ -11,15 +15,15 @@ export function newYorkClock(ms) {
   }).format(new Date(ms));
 }
 
-// The edition a cron firing at `ms` stands for, or null for the other
-// daylight-saving candidate.
-export function editionAt(ms) {
-  return EDITIONS[newYorkClock(ms)] ?? null;
+// The job ({workflow, inputs}) a cron firing at `ms` stands for, or null for the
+// other daylight-saving candidate.
+export function jobAt(ms) {
+  return JOBS[newYorkClock(ms)] ?? null;
 }
 
-export async function dispatch(env, edition, fetcher = fetch) {
-  const url = `https://api.github.com/repos/${env.REPO}/actions/workflows/${env.WORKFLOW}/dispatches`;
-  const body = JSON.stringify({ ref: 'main', inputs: { deploy: 'true', edition } });
+export async function dispatch(env, job, fetcher = fetch) {
+  const url = `https://api.github.com/repos/${env.REPO}/actions/workflows/${job.workflow}/dispatches`;
+  const body = JSON.stringify({ ref: 'main', inputs: job.inputs });
   let last = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const response = await fetcher(url, {
@@ -42,15 +46,16 @@ export async function dispatch(env, edition, fetcher = fetch) {
 
 export default {
   async scheduled(event, env, ctx) {
-    const edition = editionAt(event.scheduledTime);
-    if (!edition) return;
+    const job = jobAt(event.scheduledTime);
+    if (!job) return;
+    const name = `${job.workflow} · ${job.inputs.edition ?? job.inputs.kind}`;
     if (!env.GITHUB_TOKEN) {
       console.error('GITHUB_TOKEN is not set: nothing dispatched');
       return;
     }
-    ctx.waitUntil(dispatch(env, edition).then((result) => {
-      if (result.ok) console.log(`dispatched refresh · ${edition}`);
-      else console.error(`dispatch refresh · ${edition} failed: HTTP ${result.status} ${result.text}`);
+    ctx.waitUntil(dispatch(env, job).then((result) => {
+      if (result.ok) console.log(`dispatched ${name}`);
+      else console.error(`dispatch ${name} failed: HTTP ${result.status} ${result.text}`);
     }));
   },
 };
