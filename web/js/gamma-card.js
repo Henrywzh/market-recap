@@ -25,6 +25,11 @@ export function regimeText(spot, b) {
   return `close ${num(spot, 0)} is ${num(Math.abs(gap), 2)}% ${gap >= 0 ? 'above' : 'below'} the flip ${num(b.flip, 0)}`;
 }
 
+// The prior close with its date and where it was read; records before 2026-12-23 name no source.
+export function closeText(idx, session) {
+  return `Prior close ${level(idx.spot)} (${[session, idx.spot_source].filter(Boolean).join(', ')})`;
+}
+
 function strikeChart(node, bucket, spot) {
   const rows = bucket?.by_strike || [];
   if (!rows.length) { node.hidden = true; return; }
@@ -82,7 +87,7 @@ function indexCard(data, key) {
     periodSwitch(PROFILE_BUCKETS.map((b) => BUCKET_LABEL[b]), BUCKET_LABEL[pick], (label) => {
       pick = PROFILE_BUCKETS.find((b) => BUCKET_LABEL[b] === label) || '0DTE'; draw();
     }), [
-      el('div', { class: 'stat-note', text: `Prior close ${level(idx.spot)} (${data.prior_session}) · ${num(idx.open_interest, 0)} contracts open across ${num(idx.series_with_oi, 0)} series` }),
+      el('div', { class: 'stat-note', text: `${closeText(idx, data.prior_session)} · ${num(idx.open_interest, 0)} contracts open across ${num(idx.series_with_oi, 0)} series` }),
       table(['DTE', 'FLIP', 'CALL WALL', 'PUT WALL', 'NET GEX $BN', 'OPEN INT.'], rows),
       regime,
       el('div', { class: 'dim field-note', text: 'NET GAMMA BY STRIKE ($bn per 1%), within 6% of the close' }),

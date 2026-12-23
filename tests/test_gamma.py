@@ -143,6 +143,7 @@ def test_panel_reads_records_without_look_ahead_and_needs_a_recorded_permission(
     assert out["evaluation_session"] == "2026-12-21" and [b["name"] for b in spx["buckets"]] == list(G.BUCKETS)
     assert {b["name"]: b["reliable"] for b in spx["buckets"]}["all"] is False
     assert spx["history"]["0DTE"][-1]["call_wall"] == 7400.0
+    assert spx["spot_source"] == "Yahoo daily close"
 
 
 def test_a_late_weekday_run_does_not_record_the_next_session(tmp_path):

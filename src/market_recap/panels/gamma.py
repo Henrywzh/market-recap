@@ -57,7 +57,8 @@ def build_component(as_of: str, settings: dict, log=None) -> dict | None:
                                       "flip": b.get("flip"), "call_wall": b.get("call_wall"),
                                       "put_wall": b.get("put_wall"), "net_gex_bn": b.get("net_gex_bn")})
         indices[key] = {
-            "label": row.get("label"), "spot": row.get("spot"), "term_vols": row.get("term_vols"),
+            "label": row.get("label"), "spot": row.get("spot"),
+            "spot_source": row.get("spot_source"), "term_vols": row.get("term_vols"),
             "open_interest": (row.get("occ") or {}).get("open_interest"),
             "series_with_oi": (row.get("occ") or {}).get("series_with_oi"),
             "buckets": [{"name": name, "reliable": name in RELIABLE, **(row.get("buckets") or {}).get(name, {})}
