@@ -30,6 +30,15 @@ export function closeText(idx, session) {
   return `Prior close ${level(idx.spot)} (${[session, idx.spot_source].filter(Boolean).join(', ')})`;
 }
 
+// Label alignment for the close and flip lines, given their positions among
+// `count` strikes. Near each other, each label runs outward from its own line
+// (the lower strike's to the left); apart, both stay centred, so one at the
+// edge of the chart is not pushed off it.
+export function labelAligns(close, flip, count) {
+  if (Math.abs(close - flip) >= count * 0.3) return ['center', 'center'];
+  return close < flip ? ['right', 'left'] : ['left', 'right'];
+}
+
 function strikeChart(node, bucket, spot) {
   const rows = bucket?.by_strike || [];
   if (!rows.length) { node.hidden = true; return; }
@@ -37,8 +46,10 @@ function strikeChart(node, bucket, spot) {
   const strikes = rows.map(([k]) => k);
   const nearest = (x) => strikes.reduce((best, k) => (Math.abs(k - x) < Math.abs(best - x) ? k : best), strikes[0]);
   render(node, (option, p) => {
-    const marks = [{ xAxis: String(nearest(spot)), label: { formatter: `close ${num(spot, 0)}`, color: p.dim, fontSize: 10 } }];
-    if (present(bucket.flip)) marks.push({ xAxis: String(nearest(bucket.flip)), label: { formatter: `flip ${num(bucket.flip, 0)}`, color: p.accent, fontSize: 10 }, lineStyle: { color: p.accent } });
+    const at = (x) => strikes.indexOf(nearest(x));
+    const [closeAlign, flipAlign] = present(bucket.flip) ? labelAligns(at(spot), at(bucket.flip), strikes.length) : ['center', 'center'];
+    const marks = [{ xAxis: String(nearest(spot)), label: { formatter: `close ${num(spot, 0)}`, color: p.dim, fontSize: 10, align: closeAlign, padding: [0, 3] } }];
+    if (present(bucket.flip)) marks.push({ xAxis: String(nearest(bucket.flip)), label: { formatter: `flip ${num(bucket.flip, 0)}`, color: p.accent, fontSize: 10, align: flipAlign, padding: [0, 3] }, lineStyle: { color: p.accent } });
     return {
       ...option,
       tooltip: { ...option.tooltip, valueFormatter: (v) => `${gex(v)} $bn` },
