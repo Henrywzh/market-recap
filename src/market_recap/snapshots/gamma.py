@@ -15,7 +15,7 @@ the rate are the prior session's closes. One file set per evaluation date:
 A model on an assumption (dealers long calls, short puts) with a skew-free
 volatility proxy: see compute.gamma. A second run for a date already recorded
 is skipped, unless an index's OCC file was byte-identical to the one the
-previous session's record used: OCC had not posted the new open interest yet,
+previous session's record used, or an index failed: OCC had not posted the new open interest yet,
 so a later run records it again. A weekday run after the close is skipped: the
 next session's open interest is only posted overnight, so it would record the
 wrong day's.
@@ -35,7 +35,7 @@ from ..compute.catalysts import is_session, nyse_early_closes
 from ..config import load_config
 from ..sources import cboe, occ, yahoo
 from . import store
-from .options import discount_rate
+from .options import discount_rate, yahoo_last
 
 COLUMNS = ("index", "root", "expiration", "strike", "side", "oi")
 VOL_INDICES = (*G.TERM_INDICES, "VXN")
@@ -70,6 +70,39 @@ def _close_on(series, day: date) -> float | None:
         return None
     value = float(on_day.iloc[-1])
     return value if math.isfinite(value) and value > 0 else None
+
+
+def _prior_close(spec: dict, closes, prior: date) -> tuple[float, str]:
+    """The index's close on ``prior`` and where it was read.
+
+    Yahoo's daily history sometimes carries the session with an empty close
+    until after the next open (2026-12-22, both indices). Then: Cboe's own file
+    where it publishes the index, else Yahoo's last quote, only if stamped on
+    ``prior`` at or after that session's close.
+    """
+    symbol = spec["symbol"]
+    value = _close_on(closes[symbol].dropna(), prior) if symbol in closes.columns else None
+    if value is not None:
+        return value, "Yahoo daily close"
+    tried = ["Yahoo daily close is missing"]
+    if spec.get("cboe_symbol"):
+        try:
+            value = _close_on(cboe.fetch_index(spec["cboe_symbol"], session=prior), prior)
+            if value is not None:
+                return value, "Cboe daily close"
+            tried.append("Cboe has none")
+        except Exception as exc:  # noqa: BLE001 - the quote is tried next
+            tried.append(f"Cboe: {str(exc)[:80]}")
+    try:
+        price, stamp = yahoo_last(symbol)
+        quoted = datetime.fromtimestamp(stamp, store.NEW_YORK)
+        clock = store.parse_clock("13:00" if prior in nyse_early_closes(prior.year) else "16:00")
+        if quoted.date() == prior and quoted.time() >= clock and math.isfinite(price) and price > 0:
+            return float(price), "Yahoo last quote after the close"
+        tried.append(f"Yahoo's quote is of {quoted:%Y-%m-%d %H:%M}")
+    except Exception as exc:  # noqa: BLE001 - reported below
+        tried.append(f"Yahoo quote: {str(exc)[:80]}")
+    raise ValueError(f"no {symbol} close for {prior}: " + "; ".join(tried))
 
 
 def _previous_hashes(base, evaluation: date) -> dict[str, str]:
@@ -111,7 +144,8 @@ def run(*, root=None, now: datetime | None = None, force: bool = False) -> dict:
     meta_path = folder / f"{evaluation}.json"
     if meta_path.exists() and not force:
         try:
-            stale = json.loads(meta_path.read_text()).get("oi_same_as_previous")
+            recorded = json.loads(meta_path.read_text())
+            stale = recorded.get("oi_same_as_previous") or recorded.get("failed")
         except (OSError, ValueError):
             stale = True
         if not stale:
@@ -136,8 +170,8 @@ def run(*, root=None, now: datetime | None = None, force: bool = False) -> dict:
     indices = settings.get("index") or []
     try:
         closes = yahoo.fetch_closes([spec["symbol"] for spec in indices], period="1mo", use_cache=False)
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "failed", "reason": f"index closes: {str(exc)[:200]}"}
+    except Exception:  # noqa: BLE001 - _prior_close has other sources
+        closes = pd.DataFrame()
 
     fetched_at = store.utc_stamp(now)
     record = {"evaluation_session": evaluation.isoformat(), "evaluate_at": evaluate_at.isoformat(),
@@ -149,9 +183,7 @@ def run(*, root=None, now: datetime | None = None, force: bool = False) -> dict:
     for spec in indices:
         key = spec["key"]
         try:
-            spot = _close_on(closes[spec["symbol"]].dropna(), prior) if spec["symbol"] in closes.columns else None
-            if spot is None:
-                raise ValueError(f"no {spec['symbol']} close for {prior}")
+            spot, spot_source = _prior_close(spec, closes, prior)
             text = occ.fetch(spec["occ_symbol"])
             rows, other = occ.parse(text, spec["occ_symbol"], tuple(spec["roots"]))
             am_roots = set(spec.get("am_roots") or [])
@@ -166,7 +198,8 @@ def run(*, root=None, now: datetime | None = None, force: bool = False) -> dict:
             record["failed"][key] = str(exc)[:300]
             continue
         record["indices"][key] = {
-            "label": spec["label"], "spot": spot, "spot_symbol": spec["symbol"], "dividend_yield": dividend,
+            "label": spec["label"], "spot": spot, "spot_symbol": spec["symbol"], "spot_source": spot_source,
+            "dividend_yield": dividend,
             "term_vols": dict(zip([str(d) for d in curve[0]], curve[1])),
             "occ": {"url": occ.URL.format(symbol=spec["occ_symbol"]), "sha256": hashlib.sha256(text.encode()).hexdigest(),
                     "roots": list(spec["roots"]), "series_with_oi": int(len(book["oi"])),
@@ -178,6 +211,14 @@ def run(*, root=None, now: datetime | None = None, force: bool = False) -> dict:
             record.setdefault("oi_same_as_previous", []).append(key)
     if not record["indices"]:
         return {"status": "failed", "reason": "no index computed", **record}
+    if meta_path.exists() and not force:
+        try:
+            kept = set(json.loads(meta_path.read_text()).get("indices") or {})
+        except (OSError, ValueError):
+            kept = set()
+        if kept - set(record["indices"]):
+            return {"status": "partial", "reason": "kept the earlier record: this run read fewer indices",
+                    "evaluation_session": evaluation.isoformat(), "indices": sorted(kept), "failed": record["failed"]}
     store.write_csv(folder / f"{evaluation}-oi.csv.gz", oi_rows, COLUMNS, compress=True)
     meta_path.write_text(json.dumps(record, indent=1, sort_keys=True, default=str) + "\n")
     status = "ok" if not record["failed"] and not record.get("oi_same_as_previous") else "partial"

@@ -2531,6 +2531,8 @@ strike_band = 0.06
 key = "SPX"
 label = "S&P 500 (SPX + SPXW)"
 symbol = "^GSPC"
+# Read when Yahoo's daily close is missing; Cboe publishes no NDX file.
+cboe_symbol = "SPX"
 occ_symbol = "SPX"
 roots = ["SPX", "SPXW"]
 am_roots = ["SPX"]

@@ -152,3 +152,21 @@ def test_a_late_weekday_run_does_not_record_the_next_session(tmp_path):
     result = snapshot.run(root=tmp_path, now=late)
     assert result["status"] == "skipped" and "after the close" in result["reason"]
     assert not list(tmp_path.rglob("*.json"))
+
+
+def test_a_missing_yahoo_close_falls_back_to_cboe_then_to_a_quote_after_the_close(monkeypatch):
+    from market_recap.snapshots import gamma as snap
+
+    prior, idx = date(2026, 12, 22), pd.DatetimeIndex([pd.Timestamp("2026-12-21"), pd.Timestamp("2026-12-22")])
+    closes = pd.DataFrame({"^GSPC": [7349.16, float("nan")], "^NDX": [27897.92, float("nan")]}, index=idx)
+    spx, ndx = {"symbol": "^GSPC", "cboe_symbol": "SPX"}, {"symbol": "^NDX"}
+    stamp = lambda *clock: datetime(*clock, tzinfo=snap.store.NEW_YORK).timestamp()  # noqa: E731
+    monkeypatch.setattr(snap.cboe, "fetch_index", lambda name, session=None: pd.Series([7349.16, 7318.07], index=idx))
+    monkeypatch.setattr(snap, "yahoo_last", lambda symbol: (27528.256, stamp(2026, 12, 22, 17, 15)))
+    assert snap._prior_close(spx, closes, prior) == (7318.07, "Cboe daily close")
+    assert snap._prior_close(ndx, closes, prior) == (27528.256, "Yahoo last quote after the close")
+    assert snap._prior_close(ndx, closes.ffill(), prior) == (27897.92, "Yahoo daily close")
+    for moment in ((2026, 12, 22, 15, 59), (2026, 12, 23, 9, 31), (2026, 12, 21, 17, 0)):
+        monkeypatch.setattr(snap, "yahoo_last", lambda symbol, m=moment: (27000.0, stamp(*m)))
+        with pytest.raises(ValueError, match="no \\^NDX close for 2026-12-22"):
+            snap._prior_close(ndx, closes, prior)
