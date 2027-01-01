@@ -166,6 +166,9 @@ BUILD_AGE_HOURS = {"current": 24, "recent": 72}
 CACHE_TTL = {
     "intraday_snapshot": timedelta(hours=12),   # quotes / fund facts
     "daily_file": timedelta(days=1),            # per session: see SESSION_KINDS
+    # alternative-data commits at any hour, not once a session: a daily lifetime
+    # left a rebuild started right after its update on the previous evening's file.
+    "sibling_repo": timedelta(hours=1),
     "macro_series": timedelta(hours=12),        # FRED, revised on a publication schedule
     "reference_data": timedelta(days=7),        # ticker maps, screeners, GICS labels
     # SEC company facts are refetched when the filer's submissions index shows

@@ -55,7 +55,7 @@ def _download(path: str) -> bytes:
 
 def read(path: str, *, use_cache: bool = True) -> pd.DataFrame:
     payload = cache.fetch_bytes(NAMESPACE, path.replace("/", "__"), lambda: _download(path),
-                                kind="daily_file", suffix=".parquet", use_cache=use_cache)
+                                kind="sibling_repo", suffix=".parquet", use_cache=use_cache)
     return pd.read_parquet(io.BytesIO(payload))
 
 
@@ -71,7 +71,7 @@ def commit(path: str, *, use_cache: bool = True) -> dict | None:
         return json.dumps({"sha": rows[0]["sha"], "date": rows[0]["commit"]["committer"]["date"]})
     try:
         text = cache.fetch_text(NAMESPACE, "commit-" + path.replace("/", "__"), fetch,
-                                kind="daily_file", suffix=".json", use_cache=use_cache)
+                                kind="sibling_repo", suffix=".json", use_cache=use_cache)
         return json.loads(text) or None
     except Exception:
         return None                                 # provenance is best effort; the data is not
